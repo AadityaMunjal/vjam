@@ -1,0 +1,173 @@
+"""Scenes, video, images and text, played through the real renderer."""
+import numpy as np
+import pytest
+from PIL import Image
+
+import liveviz as lv
+from liveviz.controls import Controls
+from liveviz.engine import Engine, Frame
+
+
+class Show:
+    def __init__(self, node, size=(64, 64)):
+        self.engine = Engine()
+        self.engine.resize(*size)
+        self.engine.load(node)
+        self.controls, self.n = Controls(), 0
+
+    def frame(self, *keys, dt=0.1):
+        for k in keys:
+            self.controls.press(("key", k), 1.0)
+            self.controls.release(("key", k))
+        self.controls.begin_frame()
+        self.n += 1
+        self.image = self.engine.read(Frame(self.n * dt, dt, self.n, controls=self.controls,
+                                            offline=True)).astype(int)
+        return self.image[32, 32, :3].tolist()
+
+
+RED, GREEN, BLUE = [255, 0, 0], [0, 255, 0], [0, 0, 255]
+red, green, blue = lv.solid(1, 0, 0), lv.solid(0, 1, 0), lv.solid(0, 0, 1)
+
+
+@pytest.fixture(scope="module")
+def clip(tmp_path_factory):
+    """One second at 10 fps. Frame n has brightness n * 20."""
+    import av
+    path = tmp_path_factory.mktemp("media") / "clip.mp4"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=10)
+        context = stream.codec_context
+        context.width = context.height = 64
+        context.pix_fmt = "yuv420p"
+        for i in range(10):
+            frame = av.VideoFrame.from_ndarray(np.full((64, 64, 3), i * 20, np.uint8), "rgb24")
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode())
+    return path
+
+
+def test_switching_scenes():
+    show = Show(lv.scenes({"1": red, "2": green, lv.key("3") | lv.note(38): blue},
+                          next="right", prev="left"))
+    assert [show.frame(k) for k in ("", "2", "3", "right", "left", "1", "x")] == \
+        [RED, GREEN, BLUE, RED, BLUE, RED, RED]
+    show.controls.press(("note", 1, 38), 0.2)
+    assert show.frame() == BLUE
+
+
+def test_crossfade():
+    show = Show(lv.scenes({"1": red, "2": green}, fade=0.4))
+    show.frame()
+    assert show.frame("2") == RED
+    assert show.frame() == pytest.approx([191, 64, 0], abs=2)
+    for _ in range(3):
+        last = show.frame()
+    assert last == GREEN
+
+
+def test_only_visible_scenes_are_drawn():
+    show = Show(lv.scenes({str(i): lv.noise().blur() for i in range(9)}))
+    show.frame()
+    assert len(show.engine.program.visible()) == 4  # noise, two blur passes, scenes
+    assert len(show.engine.program.steps) == 28
+
+
+def test_scene_survives_reload():
+    show = Show(lv.scenes({"1": red, "2": green}))
+    show.frame("2")
+    show.engine.load(lv.scenes({"1": red, "2": blue}).hue(0))
+    assert show.frame() == BLUE
+
+
+def test_returning_scene_has_no_old_trails():
+    flash = lv.solid(lv.key("j"))
+    show = Show(lv.scenes({"1": lv.feedback(flash, fade=1.0), "2": green}))
+    show.frame("j")
+    assert show.frame() == [255] * 3
+    show.frame("2")
+    show.frame()
+    assert show.frame("1") == [0] * 3
+
+
+def test_video_plays_loops_and_restarts(clip):
+    show = Show(lv.video(clip, restart="r"))
+    levels = [show.frame()[0] for _ in range(12)]
+    # dt is one clip frame, so frame 1 shows picture 1 and it wraps after 9.
+    assert levels == pytest.approx([20, 40, 60, 80, 100, 120, 140, 160, 180, 0, 20, 40], abs=4)
+    assert show.frame("r")[0] == pytest.approx(0, abs=4)
+    show.engine.close()
+
+
+def test_video_keeps_playing_through_reload(clip):
+    show = Show(lv.video(clip))
+    for _ in range(4):
+        show.frame()
+    show.engine.load(lv.video(clip).hue(0))
+    assert show.frame()[0] == pytest.approx(100, abs=4)
+    show.engine.load(red)
+    show.frame()
+    show.engine.close()
+
+
+def test_video_pauses_while_hidden(clip):
+    show = Show(lv.scenes({"1": lv.video(clip), "2": green}))
+    show.frame()
+    show.frame("2")
+    show.frame()
+    assert show.frame("1")[0] == pytest.approx(40, abs=4)
+    show.engine.close()
+
+
+@pytest.mark.parametrize("sharp", [False, True])
+def test_image_orientation_and_fit(tmp_path, sharp):
+    pixels = np.zeros((2, 4, 3), np.uint8)
+    pixels[0, :2], pixels[1, 2:] = (255, 0, 0), (0, 0, 255)  # red top left, blue bottom right
+    Image.fromarray(pixels).save(tmp_path / "a.png")
+    show = Show(lv.image(tmp_path / "a.png", sharp=sharp), size=(128, 64))
+    show.frame()
+    assert show.image[4, 4, :3].tolist() == RED
+    assert show.image[60, 120, :3].tolist() == BLUE
+    show = Show(lv.image(tmp_path / "a.png", fit="contain"))  # letterboxed in a square
+    show.frame()
+    assert show.image[4, 4, :3].tolist() == [0, 0, 0] and show.image[20, 4, :3].tolist() == RED
+
+
+def test_text_pages_and_mask():
+    words = lv.text(["I", "", "WIDE WORDS"], index=lv.counter("right"), size=1)
+    show = Show(words.over(red))
+    assert show.frame() == [255] * 3 and show.image[2, 2, :3].tolist() == RED
+    assert show.frame("right") == RED  # an empty page
+    show.frame("right")
+    assert 0 < (show.image[..., 1] > 128).mean() < 0.5
+    masked = Show(red.mask(lv.text("I", size=1)))
+    assert masked.frame() == RED and masked.image[2, 2, :3].tolist() == [0, 0, 0]
+
+
+def test_long_text_fits_on_screen():
+    show = Show(lv.text("AN EXTREMELY LONG LINE OF LYRICS " * 5, size=1.5), size=(128, 64))
+    show.frame()
+    lit = show.image[..., 0] > 60
+    assert lit.any() and not lit[0].any() and not lit[-1].any()
+    assert not lit[:, 0].any() and not lit[:, -1].any()
+
+
+def test_pages():
+    assert lv.pages("\n one\ntwo \n\n \n three\n") == ["one\ntwo", "three"]
+
+
+def test_glitch_is_invisible_at_zero():
+    a, b = Show(lv.voronoi(speed=0)), Show(lv.voronoi(speed=0).glitch(lv.key("q")))
+    a.frame(), b.frame()
+    assert (a.image == b.image).all()
+    b.frame("q")
+    assert (a.image != b.image).any()
+
+
+def test_helpful_errors(tmp_path):
+    with pytest.raises(FileNotFoundError, match="nope.mp4"):
+        lv.video(tmp_path / "nope.mp4")
+    with pytest.raises(ValueError, match="no font called"):
+        lv.text("hi", font="Papyruss")
+    with pytest.raises(TypeError, match="scenes"):
+        lv.scenes([red])

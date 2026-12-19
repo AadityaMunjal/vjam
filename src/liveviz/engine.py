@@ -37,6 +37,16 @@ class Frame:
     mouse: tuple = (0.0, 0.0, 0.0)
     audio: AudioLevels = field(default_factory=AudioLevels)
     controls: Controls = field(default_factory=Controls)
+    offline: bool = False  # rendering to a file: wait for video instead of dropping frames
+
+
+class MediaSlot:
+    """A player and the texture it fills."""
+
+    def __init__(self, key, player):
+        self.key = key
+        self.player = player
+        self.texture = self.view = None
 
 
 class Program:
@@ -44,23 +54,49 @@ class Program:
 
     def __init__(self, engine: "Engine", root):
         self.graph: Graph = compile_graph(root)
-        self.steps = [engine.pipeline(p.source, len(p.reads)) for p in self.graph.passes]
+        self.steps = [engine.pipeline(p.source, 2 if p.scenes else len(p.reads))
+                      for p in self.graph.passes]
         self.values = [0.0 if isinstance(v, Signal) else float(v) for v in self.graph.params]
         self.signals = [(i, v) for i, v in enumerate(self.graph.params) if isinstance(v, Signal)]
         self.textures: list[list] = []  # one per pass, or two for feedback
         self.size = None
         self.groups: dict = {}
+        self.media: list[MediaSlot] = []  # one per graph.media
+        self.drawn: dict[int, int] = {}  # pass -> the last frame it was drawn in
         self.warned: set[str] = set()
 
     def update(self, frame: Frame):
+        for p in self.graph.passes:
+            if p.scenes:
+                p.scenes.update(frame)
         for i, s in self.signals:
             try:
                 self.values[i] = s.eval(frame)
             except Exception as e:  # a bad signal holds its last value; the show goes on
-                message = f"{type(e).__name__}: {e}"
-                if message not in self.warned:
-                    self.warned.add(message)
-                    print(f"liveviz: signal error, holding last value: {message}", file=sys.stderr)
+                self.warn(f"signal error, holding last value: {type(e).__name__}: {e}")
+
+    def warn(self, message):
+        if message not in self.warned:
+            self.warned.add(message)
+            print(f"liveviz: {message}", file=sys.stderr)
+
+    def bound(self, i):
+        """What pass i actually samples this frame."""
+        p = self.graph.passes[i]
+        if not p.scenes:
+            return p.reads
+        current = p.reads[p.scenes.current]
+        return [current, p.reads[p.scenes.previous] if p.scenes.mix < 1 else current]
+
+    def visible(self) -> set[int]:
+        """Passes that end up on screen. Hidden scenes cost nothing."""
+        found, todo = set(), [len(self.steps) - 1]
+        while todo:
+            i = todo.pop()
+            if i not in found:
+                found.add(i)
+                todo += [j for kind, j in self.bound(i) if kind == "pass"]
+        return found
 
 
 class Engine:
@@ -79,6 +115,7 @@ class Engine:
         self.blits: dict[str, object] = {}
         self.program: Program | None = None
         self.size = (1280, 720)
+        self.black = self._texture((1, 1))  # new textures start out black
 
     # ---- building ----
     def pipeline(self, source, n_textures):
@@ -104,27 +141,48 @@ class Engine:
     def load(self, root):
         """Swap in a new graph. If it fails to compile, the current one is untouched."""
         new = Program(self, root)
+        old = list(self.program.media) if self.program else []
+        reused = []
+        try:
+            for node in new.graph.media:
+                slot = next((s for s in old if s.key == node.key), None)
+                if slot:
+                    old.remove(slot)
+                    reused.append(slot)
+                else:
+                    slot = MediaSlot(node.key, node.player())
+                new.media.append(slot)
+        except Exception:
+            for slot in new.media:
+                if slot not in reused:
+                    slot.player.close()
+            raise
         self._allocate(new, previous=self.program)
         self.program = new
+        for slot in old:
+            slot.player.close()
         self.pipelines = {p.source: self.pipelines[p.source] for p in new.graph.passes}
 
     def _allocate(self, program, previous=None):
         kept = []
         if previous is not None and previous.size == self.size:
-            kept = [tex for p, tex in zip(previous.graph.passes, previous.textures) if p.feedback]
+            kept = [(tex, previous.drawn.get(i, -9)) for i, (p, tex) in
+                    enumerate(zip(previous.graph.passes, previous.textures)) if p.feedback]
         program.textures = []
-        for p in program.graph.passes:
+        program.drawn = {}
+        for i, p in enumerate(program.graph.passes):
             if p.feedback and kept:
                 # Carry trails over a reload, so saving the file doesn't blank the screen.
-                program.textures.append(kept.pop(0))
+                texture, program.drawn[i] = kept.pop(0)
+                program.textures.append(texture)
             else:
                 program.textures.append([self._texture() for _ in range(2 if p.feedback else 1)])
         program.size = self.size
         program.groups = {}
 
-    def _texture(self):
+    def _texture(self, size=None):
         return self.device.create_texture(
-            size=(*self.size, 1), format=FORMAT,
+            size=(*(size or self.size), 1), format=FORMAT,
             usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.TEXTURE_BINDING,
         ).create_view()
 
@@ -133,6 +191,28 @@ class Engine:
         self.size = (min(max(int(width), 1), limit), min(max(int(height), 1), limit))
 
     # ---- drawing ----
+    def _update_media(self, frame, visible):
+        prog = self.program
+        shown = {j for i in visible for kind, j in prog.bound(i) if kind == "media"}
+        for i, (node, slot) in enumerate(zip(prog.graph.media, prog.media)):
+            try:
+                pixels = slot.player.update(node, frame, self.size, i in shown)
+            except Exception as e:
+                prog.warn(f"{node.key[0]}: {type(e).__name__}: {e}")
+                continue
+            if pixels is None:
+                continue
+            h, w, _ = pixels.shape
+            if slot.texture is None or slot.texture.size[:2] != (w, h):
+                slot.texture = self.device.create_texture(
+                    size=(w, h, 1), format="rgba8unorm",
+                    usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
+                slot.view = slot.texture.create_view()
+                prog.groups = {}
+            self.device.queue.write_texture(
+                {"texture": slot.texture}, np.ascontiguousarray(pixels),
+                {"bytes_per_row": w * 4, "rows_per_image": h}, (w, h, 1))
+
     def _upload(self, frame: Frame):
         d, a = self.data, frame.audio
         d[:8] = (*self.size, frame.time, frame.frame, *frame.mouse, 0)
@@ -157,26 +237,41 @@ class Engine:
             self._allocate(prog)
         prog.update(frame)
         self._upload(frame)
+        visible = prog.visible()
+        self._update_media(frame, visible)
         encoder = self.device.create_command_encoder()
         now = frame.frame % 2
 
-        def view(index, previous=False):
-            pair = prog.textures[index]
-            return pair[0] if len(pair) == 1 else pair[1 - now if previous else now]
+        def view(kind, i):
+            if kind == "media":
+                return prog.media[i].view or self.black
+            pair = prog.textures[i]
+            return pair[0] if len(pair) == 1 else pair[1 - now if kind == "previous" else now]
 
-        for i, (p, (pipeline, layout)) in enumerate(zip(prog.graph.passes, prog.steps)):
-            if (i, now) not in prog.groups:
+        def resolve(read):
+            # A scene coming back on screen shouldn't show trails from its last visit.
+            kind, i = read
+            stale = kind == "previous" and frame.frame - prog.drawn.get(i, -9) > 1
+            return ("none", 0) if stale else read
+
+        for i in sorted(visible):
+            pipeline, layout = prog.steps[i]
+            reads = tuple(resolve(r) for r in prog.bound(i))
+            key = (i, now, reads)
+            if key not in prog.groups:
                 entries = [{"binding": 0, "resource": {"buffer": self.uniforms}},
                            {"binding": 1, "resource": self.sampler}]
-                entries += [{"binding": j + 2, "resource": view(*r)}
-                            for j, r in enumerate(p.reads)]
-                prog.groups[i, now] = self.device.create_bind_group(layout=layout, entries=entries)
-            self._draw(encoder, view(i), pipeline, prog.groups[i, now])
+                entries += [{"binding": j + 2,
+                             "resource": self.black if r[0] == "none" else view(*r)}
+                            for j, r in enumerate(reads)]
+                prog.groups[key] = self.device.create_bind_group(layout=layout, entries=entries)
+            self._draw(encoder, view("pass", i), pipeline, prog.groups[key])
+        prog.drawn.update(dict.fromkeys(visible, frame.frame))
 
         pipeline, layout = self._blit(target_format)
         if ("blit", now) not in prog.groups:
             prog.groups["blit", now] = self.device.create_bind_group(layout=layout, entries=[
-                {"binding": 0, "resource": view(len(prog.steps) - 1)},
+                {"binding": 0, "resource": view("pass", len(prog.steps) - 1)},
                 {"binding": 1, "resource": self.sampler}])
         self._draw(encoder, target, pipeline, prog.groups["blit", now])
         self.device.queue.submit([encoder.finish()])
@@ -189,6 +284,10 @@ class Engine:
                 {"binding": 1, "visibility": stage, "sampler": {"type": "filtering"}}])
             self.blits[fmt] = (self._make(BLIT, layout, fmt), layout)
         return self.blits[fmt]
+
+    def close(self):
+        for slot in self.program.media if self.program else ():
+            slot.player.close()
 
     def read(self, frame: Frame) -> np.ndarray:
         """Render one frame and return it as a (height, width, 4) uint8 array."""

@@ -93,6 +93,17 @@ class Node:
             let d = vec2f(amount, 0.0); let c = A(p);
             return vec4f(A(p - d).r, c.g, A(p + d).b, c.a);""", amount=amount)
 
+    def glitch(self, amount=1.0, bands=24, rate=15):
+        """Tear the image into sliding bands and split its colours. 0 is off."""
+        return self._op("""
+            let seed = floor(tick); let band = floor((p.y * 0.5 + 0.5) * bands);
+            let r = hash3(vec3f(band, seed, 7.0));
+            let q = p + vec2f((r.x - 0.5) * 0.35 * amount * step(0.55, r.y), 0.0);
+            let d = vec2f(0.03 * amount * hash3(vec3f(seed, 3.0, 1.0)).x, 0.0);
+            let l = A(q - d); let c = A(q); let h = A(q + d);
+            return vec4f(l.r, c.g, h.b, max(c.a, max(l.a, h.a)));""",
+            amount=amount, bands=bands, tick=_phase(rate))
+
     # ---- colour ----
     def hue(self, amount=0.0):
         """Rotate hue, in turns: 1 is a full trip round the colour wheel."""

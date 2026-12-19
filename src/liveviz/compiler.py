@@ -4,7 +4,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .nodes import Node
+from .media import Media
+from .nodes import Buffer, Node
+from .scenes import Scenes
 from .signals import Signal
 
 UNIFORM_VEC4S = 1024
@@ -56,12 +58,24 @@ fn noise3(p: vec3f) -> f32 {{
 """
 
 
+SCENES = PRELUDE + """
+@group(0) @binding(2) var current: texture_2d<f32>;
+@group(0) @binding(3) var previous: texture_2d<f32>;
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let at = vec2i(pos.xy);
+    return mix(textureLoad(previous, at, 0), textureLoad(current, at, 0), param(MIX));
+}
+"""
+
+
 @dataclass
 class Pass:
     source: str = ""
-    # (texture index, read previous frame?) in binding order, starting at binding 2
-    reads: list[tuple[int, bool]] = field(default_factory=list)
+    # What it samples, in binding order from binding 2: ("pass", i), ("previous", i) for
+    # last frame's version of pass i, or ("media", i).
+    reads: list[tuple[str, int]] = field(default_factory=list)
     feedback: bool = False
+    scenes: Scenes | None = None  # if set, `reads` lists every scene and two are bound
 
 
 @dataclass
@@ -69,6 +83,7 @@ class Graph:
     passes: list[Pass]  # pass i draws texture i; the last one is the final image
     params: list  # floats and Signals
     needs_audio: bool
+    media: list[Media]
 
 
 def compile_graph(root: Node) -> Graph:
@@ -76,6 +91,7 @@ def compile_graph(root: Node) -> Graph:
     passes: list[Pass] = []
     texture_of: dict[int, int] = {}  # id(buffer node) -> texture index
     tops: list[Node] = []  # what each pass draws
+    media: list[Media] = []
     audio = [False]
 
     def children(n: Node):
@@ -88,17 +104,17 @@ def compile_graph(root: Node) -> Graph:
         seen.add(id(n))
         for c in children(n):
             schedule(c, seen)
-        if n.kind in ("buffer", "feedback"):
+        if isinstance(n, Buffer):
             texture_of[id(n)] = len(passes)
             passes.append(Pass(feedback=n.kind == "feedback"))
-            tops.append(n.inputs[0])
+            tops.append(n if isinstance(n, Scenes) else n.inputs[0])
 
     def emit(top: Node, pas: Pass) -> str:
         functions: list[str] = []
         names: dict[int, str] = {}
 
-        def texture(index, previous):
-            key = (index, previous)
+        def texture(kind, index):
+            key = (kind, index)
             if key not in pas.reads:
                 pas.reads.append(key)
             return f"tex{pas.reads.index(key)}"
@@ -107,17 +123,21 @@ def compile_graph(root: Node) -> Graph:
             if id(n) in names:
                 return names[id(n)]
             audio[0] |= n.needs_audio
-            if n.kind in ("buffer", "feedback"):
-                tex = texture(texture_of[id(n)], False)
+            if isinstance(n, Buffer):
+                tex = texture("pass", texture_of[id(n)])
                 body = f"return textureSampleLevel({tex}, samp, to_uv(p), 0.0);"
             elif n.kind == "previous":
                 if id(n.owner) not in texture_of:
                     raise ValueError("a feedback's previous frame can only be used "
                                      "inside its own feedback function")
-                tex = texture(texture_of[id(n.owner)], True)
+                tex = texture("previous", texture_of[id(n.owner)])
                 # Transparent outside the frame, so edges don't smear.
                 body = (f"let uv = to_uv(p); let k = step(abs(uv - 0.5), vec2f(0.5));"
                         f"return textureSampleLevel({tex}, samp, uv, 0.0) * k.x * k.y;")
+            elif isinstance(n, Media):
+                if n not in media:
+                    media.append(n)
+                body = n.body.replace("{tex}", texture("media", media.index(n)))
             else:
                 inputs = [visit(i) for i in n.inputs]
                 lines = []
@@ -153,11 +173,17 @@ def compile_graph(root: Node) -> Graph:
 """
 
     schedule(root, set())
-    if root.kind not in ("buffer", "feedback"):
+    if not isinstance(root, Buffer):
         passes.append(Pass())
         tops.append(root)
     # Written only once every texture has an index: a blur inside a feedback loop reads
     # the loop's previous frame, though it is drawn before the loop itself.
     for top, pas in zip(tops, passes):
-        pas.source = emit(top, pas)
-    return Graph(passes, params, audio[0])
+        if isinstance(top, Scenes):
+            pas.scenes = top
+            pas.reads = [("pass", texture_of[id(n)]) for n in top.inputs]
+            pas.source = SCENES.replace("MIX", str(len(params)))
+            params.append(Signal(lambda c, s=top: s.mix))
+        else:
+            pas.source = emit(top, pas)
+    return Graph(passes, params, audio[0], media)
