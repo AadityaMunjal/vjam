@@ -21,7 +21,7 @@ brightness = cc(22, start=1.0)
 tunnel = polygon(4, radius=0.15 + beat.pulse * 0.25).rotate(beat.bar)
 tunnel = feedback(tunnel - polygon(4, radius=0.12).rotate(beat.bar),
                   zoom=1.03, rotate=0.004, hue=0.01, fade=0.97)
-tunnel = tunnel * solid(1.0, 0.4, 0.7)
+tunnel = tunnel.tint("hotpink")
 
 cells = voronoi(3 + amount * 8).palette("neon", shift=beat.bar).kaleido(6)
 
@@ -36,4 +36,4 @@ stage = scenes({
 words = text(["TAP", "SPACE", "TO THE", "BEAT"], index=beat.beats, size=0.7)
 stage = stage.mix(stage.diff(words), key("w").toggle())
 
-out((stage + flash + solid(1, 0.1, 0.4) * colour).glitch(glitch) * brightness)
+out((stage + flash + color("crimson") * colour).glitch(glitch) * brightness)

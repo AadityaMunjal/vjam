@@ -17,10 +17,10 @@ class Scenes(Buffer):
             if not isinstance(node, Node):
                 raise TypeError(f"a scene must be a node, got {type(node).__name__}")
         Node.__init__(self, inputs=[n.buffer() for n in table.values()])
-        self.triggers = [to_trigger(k) for k in table]
+        self.triggers = [to_trigger(k, "scene") for k in table]
         self.fade = to_signal(fade)
-        self.next = None if next is None else to_trigger(next)
-        self.prev = None if prev is None else to_trigger(prev)
+        self.next = None if next is None else to_trigger(next, "next scene")
+        self.prev = None if prev is None else to_trigger(prev, "previous scene")
         # Named by its keys, so a reload stays on the scene that was showing.
         self.name = ("scenes", *(x.name for x in self.triggers))
         self.current = self.previous = 0

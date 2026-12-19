@@ -5,6 +5,7 @@ import math
 import sys
 import time
 from collections import deque
+from pathlib import Path
 
 from .signals import Signal, to_signal
 
@@ -54,13 +55,60 @@ class Controls:
         return value
 
 
+class Origin:
+    """One place in a sketch that names a key or note, and what it's used for there."""
+
+    def __init__(self, label, source, shared):
+        self.label = label  # how to show it, like "0" or "note 36"
+        self.source = source  # (kind, channel or None, name)
+        self.shared = shared
+        self.uses: set[str] = set()
+        frame = sys._getframe(1)
+        while frame.f_back and frame.f_globals.get("__name__", "").startswith("liveviz."):
+            frame = frame.f_back
+        self.file, self.line = Path(frame.f_code.co_filename).name, frame.f_lineno
+
+    def overlaps(self, other):
+        (kind, channel, name), (kind2, channel2, name2) = self.source, other.source
+        return (kind, name) == (kind2, name2) and (
+            channel == channel2 or None in (channel, channel2))
+
+
+declared: list[Origin] = []  # every key and note named by the sketch being loaded
+
+
+def clashes() -> list[str]:
+    """Keys that the sketch uses for two different things in two different places."""
+    found = {}
+    for i, a in enumerate(declared):
+        for b in declared[i + 1:]:
+            if not a.overlaps(b) or a.shared or b.shared:
+                continue
+            uses = [o.uses or {"held"} for o in (a, b)]
+            # One key that jumps to a scene and fires a hit in it is a normal thing to want.
+            if uses[0] == uses[1] or {"scene"} in uses and {"hit"} in uses:
+                continue
+            for o in (a, b):
+                found.setdefault(a.label, {})[o.file, o.line, " and ".join(sorted(
+                    o.uses or {"held"}))] = None
+    return [f"{label} is used for " + ", ".join(
+        f"{use} ({file} line {line})" for file, line, use in sorted(places))
+        for label, places in found.items()]
+
+
 class Trigger(Signal):
     """A key or note. As a number it is 1 (or the note's velocity) while held, else 0."""
 
-    def __init__(self, name, matches):
+    def __init__(self, name, matches, origins=()):
         self.name = name
         self.matches = matches
+        self.origins = tuple(origins)
         super().__init__(self._held)
+
+    def used_for(self, use):
+        for o in self.origins:
+            o.uses.add(use)
+        return self
 
     def _held(self, ctx):
         held = [v for s, v in ctx.controls.held.items() if self.matches(s)]
@@ -75,10 +123,12 @@ class Trigger(Signal):
         """Either one: key("j") | note(36)"""
         other = to_trigger(other)
         return Trigger(f"{self.name}|{other.name}",
-                       lambda s: self.matches(s) or other.matches(s))
+                       lambda s: self.matches(s) or other.matches(s),
+                       self.origins + other.origins)
 
     def hit(self, decay=0.3):
         """Jump to 1 (or the velocity) when pressed, then fade out over `decay` seconds."""
+        self.used_for("hit")
         level = [0.0]
 
         def step(c):
@@ -89,6 +139,7 @@ class Trigger(Signal):
 
     def rise(self, seconds=1.0, start=0.0):
         """Climb from `start` to 1 while held, for effects that build. 0 when let go."""
+        self.used_for("rise")
         level = [0.0]
 
         def step(c):
@@ -101,6 +152,7 @@ class Trigger(Signal):
 
     def toggle(self, start=False):
         """Flip between 0 and 1 on each press."""
+        self.used_for("toggle")
         return Signal(lambda c: c.controls.remember(
             ("toggle", self.name), c, float(start),
             lambda v: (v + len(self.presses(c))) % 2))
@@ -115,29 +167,35 @@ def key_name(name) -> str:
     return _KEYS.get(name, name)
 
 
-def key(name) -> Trigger:
+def key(name, shared=False) -> Trigger:
     """A keyboard key: "q", "1", "space", "left", "enter", "shift+q"...
 
-    Shift makes it a different key: "q" ignores shift+Q.
+    Shift makes it a different key: "q" ignores shift+Q. Set `shared` when a key is meant
+    to do two things, to skip the warning about it.
     """
     if not isinstance(name, (str, int)) or name == "":
         raise TypeError(f"key() needs a key name, got {name!r}")
     source = ("key", key_name(name))
-    return Trigger(f"key:{source[1]}", lambda s: s == source)
+    origin = Origin(source[1], ("key", None, source[1]), shared)
+    declared.append(origin)
+    return Trigger(f"key:{source[1]}", lambda s: s == source, [origin])
 
 
-def note(number, channel=None) -> Trigger:
+def note(number, channel=None, shared=False) -> Trigger:
     """A MIDI note or pad, 0-127. Find numbers with `liveviz midi`."""
     _check_midi(number, channel)
+    origin = Origin(f"note {number}", ("note", channel, number), shared)
+    declared.append(origin)
     return Trigger(f"note:{channel}:{number}",
-                   lambda s: s[0] == "note" and s[2] == number and channel in (None, s[1]))
+                   lambda s: s[0] == "note" and s[2] == number and channel in (None, s[1]),
+                   [origin])
 
 
-def to_trigger(x) -> Trigger:
-    if isinstance(x, Trigger):
-        return x
+def to_trigger(x, use=None) -> Trigger:
     if isinstance(x, (str, int)):
-        return key(x)
+        x = key(x)
+    if isinstance(x, Trigger):
+        return x.used_for(use) if use else x
     raise TypeError(f"expected a key or note, got {type(x).__name__}")
 
 
@@ -159,8 +217,8 @@ def counter(up, down=None, start=0, reset=None, low=None, high=None) -> Signal:
 
     `reset` goes back to `start`. `low` and `high` are where it stops, if given.
     """
-    up = to_trigger(up)
-    down, reset = (None if x is None else to_trigger(x) for x in (down, reset))
+    up = to_trigger(up, "counter")
+    down, reset = (None if x is None else to_trigger(x, "counter") for x in (down, reset))
 
     def step(value, c):
         for source, _ in c.controls.events:
@@ -183,7 +241,7 @@ def radio(*triggers, off=False) -> Signal:
     Starts at 1. With off=True it starts at 0, and pressing the active one again
     goes back to 0.
     """
-    triggers = [to_trigger(x) for x in triggers]
+    triggers = [to_trigger(x, "radio") for x in triggers]
 
     def step(value, c):
         for source, _ in c.controls.events:
@@ -228,7 +286,7 @@ class Tempo:
 
 def tempo(bpm=120, tap=None) -> Tempo:
     """A beat clock: tempo(128, tap="space").pulse"""
-    return Tempo(bpm, to_trigger(tap) if tap is not None else None)
+    return Tempo(bpm, to_trigger(tap, "tempo") if tap is not None else None)
 
 
 class MidiInput:

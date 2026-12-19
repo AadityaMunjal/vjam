@@ -53,7 +53,7 @@ class Video(Media):
         super().__init__(("video", str(path), path.stat().st_mtime_ns), fit)
         self.path = path
         self.speed = to_signal(speed)
-        self.restart = None if restart is None else to_trigger(restart)
+        self.restart = None if restart is None else to_trigger(restart, "video restart")
 
     def player(self):
         return VideoPlayer(self.path)

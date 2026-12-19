@@ -10,7 +10,7 @@ import traceback
 import zlib
 from pathlib import Path
 
-from .controls import Controls
+from .controls import Controls, clashes, declared
 from .engine import Engine, Frame
 from .nodes import Node
 
@@ -49,6 +49,7 @@ def load_sketch(path) -> Node:
     if folder not in sys.path:
         sys.path.insert(0, folder)
     _collecting, _folder = [], path.parent
+    declared.clear()
     try:
         exec(code, {"__name__": "__main__", "__file__": str(path)})
         if not _collecting:
@@ -78,6 +79,7 @@ class Live:
     def __init__(self, path, engine):
         self.path = Path(path).resolve()
         self.engine = engine
+        self.warned: list[str] = []
         self.seen = {self.path: self._stat(self.path)}
 
     @staticmethod
@@ -102,6 +104,12 @@ class Live:
             for file in map(Path, _helpers().values()):
                 self.seen.setdefault(file, self._stat(file))
         print(f"liveviz: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
+        found = clashes()
+        for message in found:
+            if message not in self.warned:  # once, not on every save
+                print(f"liveviz: key {message}. If that's on purpose, use shared=True",
+                      file=sys.stderr)
+        self.warned = found
         return True
 
     def poll(self):

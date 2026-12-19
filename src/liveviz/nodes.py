@@ -7,10 +7,12 @@ T is (width, height, seconds, frame number). The helper functions are at the top
 """
 from __future__ import annotations
 
+import difflib
 import math
 import re
 
 from . import looks
+from .controls import radio
 from .signals import Signal, t
 
 Number = "float | Signal | Node"
@@ -141,6 +143,9 @@ class Node:
                         "return vec4f(floor(c.rgb * n + 0.5) / n, c.a);", levels=levels)
 
     def tint(self, r=1.0, g=1.0, b=1.0):
+        """Multiply by a colour: tint("hotpink"), or tint(1, 0.4, 0.7)."""
+        if isinstance(r, str):
+            r, g, b = parse_color(r)
         return self._op("let c = A(p); return vec4f(c.rgb * vec3f(r, g, b), c.a);",
                         r=r, g=g, b=b)
 
@@ -191,6 +196,34 @@ class Node:
         return self._op("""
             let a = A(p); let b = B(p); let k = clamp(a.a, 0.0, 1.0);
             return vec4f(mix(b.rgb, a.rgb, k), max(k, b.a));""", below)
+
+    def overlay(self, top, over=None, inside=None, fade=0.1):
+        """Switch another node on and off on top of this one, usually text.
+
+        stage.overlay(words, over="a", inside="s")
+
+        The `over` key lays it on top. The `inside` key shows this node only through it,
+        with black around. Pressing the same key again takes it off, and the other key
+        swaps straight to that look. `fade` is the time in seconds to come and go.
+        """
+        options = [(k, x) for k, x in ((0, over), (1, inside)) if x is not None]
+        if not options:
+            raise ValueError("overlay() needs an `over` key, an `inside` key, or both")
+        chosen = radio(*(x for _, x in options), off=True)
+        last = [options[0][0]]
+
+        def look(c):
+            now = int(chosen.eval(c))
+            if now:
+                last[0] = options[now - 1][0]
+            return last[0]  # kept while fading out
+        shown = Signal(lambda c: min(chosen.eval(c), 1), (chosen,)).smooth(fade / 3)
+        return self._op("""
+            let a = A(p); let b = B(p); let k = clamp(b.a, 0.0, 1.0);
+            let through = a.rgb * clamp(luma(b), 0.0, 1.0);
+            let both = select(mix(a.rgb, b.rgb, k), through, within > 0.5);
+            return vec4f(mix(a.rgb, both, shown), max(a.a, k * shown));""",
+            top, within=Signal(look), shown=shown)
 
     # ---- effects that need a finished image ----
     def buffer(self, height=None, sharp=False):
@@ -399,6 +432,24 @@ def solid(r=0.0, g=None, b=None):
     """A flat colour. One number gives grey."""
     return Node("return vec4f(r, g, b, 1.0);",
                 params=dict(r=r, g=r if g is None else g, b=r if b is None else b))
+
+
+def parse_color(name) -> tuple[float, float, float]:
+    from PIL import ImageColor
+    try:
+        return tuple(v / 255 for v in ImageColor.getrgb(name)[:3])
+    except ValueError:
+        close = difflib.get_close_matches(name.lower(), ImageColor.colormap, 3)
+        hint = f"; did you mean {' or '.join(close)}?" if close else ""
+        raise ValueError(f"no colour called {name!r}{hint}") from None
+
+
+def color(name):
+    """A flat colour by name or hex: color("hotpink"), color("#ff00b3").
+
+    Multiply by a signal to fade it: color("orange") * key("k").hit()
+    """
+    return solid(*parse_color(name))
 
 
 def spectrum(height=1.6, gap=0.2):

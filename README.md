@@ -37,6 +37,14 @@ stage = scenes({
 out((stage + flash).glitch(key("q")))
 ```
 
+Put lyrics or a logo on top with `overlay`. Press `a` for words over the visuals, or `s` for
+visuals inside the words. The same key again takes them off.
+
+```python
+words = text(pages(LYRICS), index=counter("right", "left"))
+show = stage.overlay(words, over="a", inside="s")
+```
+
 Effects over everything go at the end. They do nothing at 0, so keep them all in the chain
 and switch them with keys:
 
@@ -61,6 +69,8 @@ bigger pieces in files of their own. Saving any of them updates the show.
 | `rand(lo, hi, rate)` | jumps to a new random value |
 
 - Shift makes a different key: `key("shift+0")`.
+- You get a warning when one key is used for two things in different places. If you meant it,
+  say so with `key("0", shared=True)`.
 - Only the scene on screen is drawn, so a set can have as many as you like.
 - Saving keeps your scene, toggles, knobs, tempo and video position.
 - Run `liveviz midi` and hit things to find their numbers. Controllers can be plugged in or
@@ -75,10 +85,10 @@ Angles, rotation speeds and hues are in turns, so `0.25` is a quarter turn.
 
 | | |
 |---|---|
-| Sources | `noise` `color_noise` `voronoi` `osc` `circle` `ring` `polygon` `rect` `gradient` `solid` `spectrum` `waveform` `video` `image` `text` `shader` |
+| Sources | `noise` `color_noise` `voronoi` `osc` `circle` `ring` `polygon` `rect` `gradient` `color` `solid` `spectrum` `waveform` `video` `image` `text` `shader` |
 | Position | `.zoom` `.rotate` `.move` `.scroll` `.tile` `.mirror` `.kaleido` `.pixelate` `.swirl` `.displace` `.rgb_shift` `.glitch` |
 | Colour | `.hue` `.saturate` `.brightness` `.contrast` `.gamma` `.invert` `.threshold` `.posterize` `.tint` `.palette` |
-| Combine | `+ - * /` `.mix` `.lighten` `.darken` `.diff` `.screen` `.mask` `.over` |
+| Combine | `+ - * /` `.mix` `.lighten` `.darken` `.diff` `.screen` `.mask` `.over` `.overlay` |
 | Whole picture | `.screens` (wall of TVs) `.film` `.dots` `.vhs` |
 | Effects | `.blur` `.bloom` `.feedback` `.buffer` `.shader` |
 

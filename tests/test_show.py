@@ -265,3 +265,63 @@ def test_editing_an_imported_file_reloads(tmp_path):
     program = engine.program
     live.poll()
     assert engine.program is program  # nothing changed, nothing reloaded
+
+
+def test_overlay():
+    words = lv.rect(1, 1)  # covers the centre but not the corner
+    show = Show(red.overlay(words, over="a", inside="s", fade=0))
+
+    def press(*keys):
+        centre = show.frame(*keys)
+        return centre, show.image[2, 2, :3].tolist()
+    white, black = [255] * 3, [0] * 3
+    assert press() == (RED, RED)
+    assert press("a") == (white, RED)
+    assert press("s") == (RED, black)
+    assert press("s") == (RED, RED)
+    only = Show(red.overlay(words, inside="s", fade=0))
+    only.frame("s")
+    assert only.image[2, 2, :3].tolist() == black
+    with pytest.raises(ValueError, match="needs an"):
+        red.overlay(words)
+
+
+def test_overlay_keeps_its_look_while_fading_out():
+    show = Show(red.overlay(lv.rect(1, 1), over="a", inside="s", fade=1))
+    for k in ["s"] + [""] * 40:
+        show.frame(k)
+    show.frame("s")
+    assert show.frame() == RED and 0 < show.image[2, 2, 0] < 255
+
+
+def test_colours():
+    assert Show(lv.color("hotpink")).frame() == pytest.approx([255, 105, 180], abs=1)
+    assert Show(lv.solid(1).tint("#ff8000")).frame() == pytest.approx([255, 128, 0], abs=1)
+    with pytest.raises(ValueError, match="did you mean .*hotpink"):
+        lv.color("hotpnik")
+
+
+def clash(tmp_path, code):
+    from liveviz.controls import clashes
+    from liveviz.runner import load_sketch
+    (tmp_path / "s.py").write_text("from liveviz import *\n" + code + "\nout(noise())")
+    load_sketch(tmp_path / "s.py")
+    return clashes()
+
+
+def test_key_clashes(tmp_path):
+    found = clash(tmp_path, 'a = key("q").toggle()\nb = counter("q")')
+    assert found == ["q is used for toggle (s.py line 2), counter (s.py line 3)"]
+    assert "note 36" in clash(tmp_path, "note(36).hit()\nnote(36, channel=2).toggle()")[0]
+
+
+@pytest.mark.parametrize("code", [
+    'q = key("q")\nq.hit(); q.toggle()',  # one key, named once
+    'scenes({"1": noise(), key("3") | "j": osc()})\nkey("j").hit()',  # jump and hit
+    'key("q").toggle()\nkey("q").toggle()',  # the same thing twice
+    'key("0").toggle()\nkey("0", shared=True)',
+    'key("0").toggle()\nkey("shift+0").toggle()',
+    "note(36, channel=1).hit()\nnote(36, channel=2).toggle()",
+])
+def test_not_clashes(tmp_path, code):
+    assert clash(tmp_path, code) == []
