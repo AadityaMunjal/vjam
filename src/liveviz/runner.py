@@ -10,7 +10,8 @@ import traceback
 import zlib
 from pathlib import Path
 
-from .controls import Controls, clashes, declared
+from .controls import Controls, clashes, forget
+from .cues import Sheet, build_sheet
 from .engine import Engine, Frame
 from .nodes import Node
 
@@ -49,11 +50,15 @@ def load_sketch(path) -> Node:
     if folder not in sys.path:
         sys.path.insert(0, folder)
     _collecting, _folder = [], path.parent
-    declared.clear()
+    forget()
     try:
-        exec(code, {"__name__": "__main__", "__file__": str(path)})
+        names = {"__name__": "__main__", "__file__": str(path)}
+        exec(code, names)
         if not _collecting:
             raise RuntimeError(f"{path.name} never called out(), so there's nothing to show")
+        for name, value in names.items():
+            if isinstance(value, Node) and value.title is None:
+                value.title = name.replace("_", " ")
         return _collecting[-1]
     finally:
         _collecting = None
@@ -70,6 +75,16 @@ def _helpers() -> dict[str, str]:
     return found
 
 
+def _summary(error) -> str:
+    """One line saying what went wrong and where in the sketch."""
+    if isinstance(error, SyntaxError):
+        return f"{error.msg} ({Path(error.filename or '').name} line {error.lineno})"
+    where = [f for f in traceback.extract_tb(error.__traceback__)
+             if Path(f.filename).is_relative_to(_folder)]
+    text = (str(error).strip().splitlines() or [type(error).__name__])[0]
+    return text + (f" ({Path(where[-1].filename).name} line {where[-1].lineno})" if where else "")
+
+
 class Live:
     """Reloads a sketch whenever it or a file it imports changes.
 
@@ -80,6 +95,8 @@ class Live:
         self.path = Path(path).resolve()
         self.engine = engine
         self.warned: list[str] = []
+        self.sheet = Sheet()
+        self.error: str | None = None  # what's wrong with the newest save, if anything
         self.seen = {self.path: self._stat(self.path)}
 
     @staticmethod
@@ -97,13 +114,16 @@ class Live:
         sys.dont_write_bytecode = True  # cached bytecode can miss two quick saves
         try:
             self.engine.load(load_sketch(self.path))
-        except (Exception, SystemExit):
+        except (Exception, SystemExit) as e:
             traceback.print_exc()
+            self.error = _summary(e)
             return False
         finally:
             for file in map(Path, _helpers().values()):
                 self.seen.setdefault(file, self._stat(file))
         print(f"liveviz: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
+        self.error = None
+        self.sheet = build_sheet()
         found = clashes()
         for message in found:
             if message not in self.warned:  # once, not on every save

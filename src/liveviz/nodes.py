@@ -22,6 +22,7 @@ _RESERVED = {"p", "A", "B", "T", "U"}
 
 class Node:
     kind = "op"
+    title = None  # what to call it in the presenter view
 
     def __init__(self, body="", inputs=(), params=None, needs_audio=False):
         self.body = body
@@ -42,6 +43,11 @@ class Node:
             if not isinstance(o, Node):
                 raise TypeError(f"expected a node, got {type(o).__name__}")
         return Node(body, (self, *others), params)
+
+    def label(self, title):
+        """Name this for the presenter view. Scenes are otherwise named after their variable."""
+        self.title = str(title)
+        return self
 
     # ---- where: move the image around ----
     def zoom(self, amount=1.0):
@@ -209,7 +215,8 @@ class Node:
         options = [(k, x) for k, x in ((0, over), (1, inside)) if x is not None]
         if not options:
             raise ValueError("overlay() needs an `over` key, an `inside` key, or both")
-        chosen = radio(*(x for _, x in options), off=True)
+        chosen = radio(*(x for _, x in options), off=True,
+                       actions=["inside" if k else "on top" for k, _ in options])
         last = [options[0][0]]
 
         def look(c):

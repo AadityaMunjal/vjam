@@ -5,6 +5,8 @@ import math
 import sys
 import time
 from collections import deque
+from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from .signals import Signal, to_signal
@@ -58,15 +60,21 @@ class Controls:
 class Origin:
     """One place in a sketch that names a key or note, and what it's used for there."""
 
-    def __init__(self, label, source, shared):
+    def __init__(self, label, source, shared=False, title=None, start=0.0):
         self.label = label  # how to show it, like "0" or "note 36"
         self.source = source  # (kind, channel or None, name)
         self.shared = shared
+        self.title = title  # what it does, in the user's words
+        self.start = start  # knobs only
         self.uses: set[str] = set()
         frame = sys._getframe(1)
         while frame.f_back and frame.f_globals.get("__name__", "").startswith("liveviz."):
             frame = frame.f_back
-        self.file, self.line = Path(frame.f_code.co_filename).name, frame.f_lineno
+        self.path, self.line = frame.f_code.co_filename, frame.f_lineno
+        self.file = Path(self.path).name
+        # Exactly which expression on the line. Python 3.10 can't say.
+        positions = getattr(frame.f_code, "co_positions", None)
+        self.position = positions and next(islice(positions(), frame.f_lasti // 2, None), None)
 
     def overlaps(self, other):
         (kind, channel, name), (kind2, channel2, name2) = self.source, other.source
@@ -74,7 +82,23 @@ class Origin:
             channel == channel2 or None in (channel, channel2))
 
 
-declared: list[Origin] = []  # every key and note named by the sketch being loaded
+@dataclass
+class Use:
+    """Something a key or note was made to do."""
+    origins: tuple
+    action: str | None  # for the presenter's list; None leaves it out
+    state: tuple | None  # (name in Controls.memory, which one it is)
+
+
+# What the sketch being loaded has asked for. Cleared before each load.
+declared: list[Origin] = []  # every place that names a key, note or knob
+used: list[Use] = []
+tempos: list[tuple] = []
+
+
+def forget():
+    for found in (declared, used, tempos):
+        found.clear()
 
 
 def clashes() -> list[str]:
@@ -105,9 +129,10 @@ class Trigger(Signal):
         self.origins = tuple(origins)
         super().__init__(self._held)
 
-    def used_for(self, use):
+    def used_for(self, use, action=None, state=None):
         for o in self.origins:
             o.uses.add(use)
+        used.append(Use(self.origins, action, state))
         return self
 
     def _held(self, ctx):
@@ -128,7 +153,7 @@ class Trigger(Signal):
 
     def hit(self, decay=0.3):
         """Jump to 1 (or the velocity) when pressed, then fade out over `decay` seconds."""
-        self.used_for("hit")
+        self.used_for("hit", "hit")
         level = [0.0]
 
         def step(c):
@@ -139,7 +164,7 @@ class Trigger(Signal):
 
     def rise(self, seconds=1.0, start=0.0):
         """Climb from `start` to 1 while held, for effects that build. 0 when let go."""
-        self.used_for("rise")
+        self.used_for("rise", "hold to build")
         level = [0.0]
 
         def step(c):
@@ -152,9 +177,10 @@ class Trigger(Signal):
 
     def toggle(self, start=False):
         """Flip between 0 and 1 on each press."""
-        self.used_for("toggle")
+        name = ("toggle", self.name)
+        self.used_for("toggle", "on/off", (name, None))
         return Signal(lambda c: c.controls.remember(
-            ("toggle", self.name), c, float(start),
+            name, c, float(start),
             lambda v: (v + len(self.presses(c))) % 2))
 
 
@@ -167,41 +193,42 @@ def key_name(name) -> str:
     return _KEYS.get(name, name)
 
 
-def key(name, shared=False) -> Trigger:
+def key(name, title=None, shared=False) -> Trigger:
     """A keyboard key: "q", "1", "space", "left", "enter", "shift+q"...
 
-    Shift makes it a different key: "q" ignores shift+Q. Set `shared` when a key is meant
-    to do two things, to skip the warning about it.
+    Shift makes it a different key: "q" ignores shift+Q. `title` is what the presenter
+    view says it does. Set `shared` when a key is meant to do two things, to skip the warning.
     """
     if not isinstance(name, (str, int)) or name == "":
         raise TypeError(f"key() needs a key name, got {name!r}")
     source = ("key", key_name(name))
-    origin = Origin(source[1], ("key", None, source[1]), shared)
+    origin = Origin(source[1], ("key", None, source[1]), shared, title)
     declared.append(origin)
     return Trigger(f"key:{source[1]}", lambda s: s == source, [origin])
 
 
-def note(number, channel=None, shared=False) -> Trigger:
+def note(number, title=None, channel=None, shared=False) -> Trigger:
     """A MIDI note or pad, 0-127. Find numbers with `liveviz midi`."""
     _check_midi(number, channel)
-    origin = Origin(f"note {number}", ("note", channel, number), shared)
+    origin = Origin(f"note {number}", ("note", channel, number), shared, title)
     declared.append(origin)
     return Trigger(f"note:{channel}:{number}",
                    lambda s: s[0] == "note" and s[2] == number and channel in (None, s[1]),
                    [origin])
 
 
-def to_trigger(x, use=None) -> Trigger:
+def to_trigger(x, use=None, action=None, state=None) -> Trigger:
     if isinstance(x, (str, int)):
         x = key(x)
     if isinstance(x, Trigger):
-        return x.used_for(use) if use else x
+        return x.used_for(use, action, state) if use else x
     raise TypeError(f"expected a key or note, got {type(x).__name__}")
 
 
-def cc(number, start=0.0, channel=None, smooth=0.05) -> Signal:
+def cc(number, start=0.0, title=None, channel=None, smooth=0.05) -> Signal:
     """A MIDI knob or fader, 0..1. Sits at `start` until it is first moved."""
     _check_midi(number, channel)
+    declared.append(Origin(f"cc {number}", ("cc", channel, number), title=title, start=start))
     return Signal(lambda c: c.controls.cc.get((channel, number), start)).smooth(smooth)
 
 
@@ -217,8 +244,13 @@ def counter(up, down=None, start=0, reset=None, low=None, high=None) -> Signal:
 
     `reset` goes back to `start`. `low` and `high` are where it stops, if given.
     """
-    up = to_trigger(up, "counter")
-    down, reset = (None if x is None else to_trigger(x, "counter") for x in (down, reset))
+    up, down, reset = (None if x is None else to_trigger(x) for x in (up, down, reset))
+    name = ("counter", *(None if x is None else x.name for x in (up, down, reset)))
+    up.used_for("counter", "+1", (name, None))
+    if down is not None:
+        down.used_for("counter", "-1")
+    if reset is not None:
+        reset.used_for("counter", "reset")
 
     def step(value, c):
         for source, _ in c.controls.events:
@@ -231,17 +263,19 @@ def counter(up, down=None, start=0, reset=None, low=None, high=None) -> Signal:
             value = value if high is None else min(value, high)
             value = value if low is None else max(value, low)
         return value
-    name = ("counter", *(None if x is None else x.name for x in (up, down, reset)))
     return Signal(lambda c: c.controls.remember(name, c, start, lambda v: step(v, c)))
 
 
-def radio(*triggers, off=False) -> Signal:
+def radio(*triggers, off=False, actions=None) -> Signal:
     """Which one was pressed last: 1 for the first, 2 for the second, and so on.
 
     Starts at 1. With off=True it starts at 0, and pressing the active one again
-    goes back to 0.
+    goes back to 0. `actions` says what each does, for the presenter view.
     """
-    triggers = [to_trigger(x, "radio") for x in triggers]
+    triggers = [to_trigger(x) for x in triggers]
+    name = ("radio", off, *(x.name for x in triggers))
+    for i, x in enumerate(triggers, 1):
+        x.used_for("radio", actions[i - 1] if actions else f"pick {i}", (name, i))
 
     def step(value, c):
         for source, _ in c.controls.events:
@@ -250,7 +284,6 @@ def radio(*triggers, off=False) -> Signal:
                     value = 0 if off and value == i else i
                     break
         return value
-    name = ("radio", off, *(x.name for x in triggers))
     return Signal(lambda c: c.controls.remember(name, c, 0 if off else 1, lambda v: step(v, c)))
 
 
@@ -261,6 +294,7 @@ class Tempo:
         if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or bpm <= 0:
             raise ValueError("bpm must be a number above 0")
         name = ("tempo", bpm, None if tap is None else tap.name)
+        tempos.append(name)
 
         def step(state, c):
             beats, rate, taps = state
@@ -286,7 +320,7 @@ class Tempo:
 
 def tempo(bpm=120, tap=None) -> Tempo:
     """A beat clock: tempo(128, tap="space").pulse"""
-    return Tempo(bpm, to_trigger(tap, "tempo") if tap is not None else None)
+    return Tempo(bpm, to_trigger(tap, "tempo", "tap the beat") if tap is not None else None)
 
 
 class MidiInput:
@@ -298,6 +332,7 @@ class MidiInput:
         self.ports: dict = {}
         self.checked = -math.inf
         self.failed: set[str] = set()
+        self.last = None  # (source, value, when) of the newest message
 
     def poll(self):
         """Connect new devices and drop missing ones. Cheap enough to call every frame."""
@@ -334,10 +369,13 @@ class MidiInput:
         if m.type in ("note_on", "note_off"):
             source = ("note", m.channel + 1, m.note)
             velocity = m.velocity / 127 if m.type == "note_on" else 0.0
+            if velocity:
+                self.last = source, velocity, time.monotonic()
             self.controls.press(source, velocity)  # note_on at velocity 0 means off
             if self.echo and velocity:
                 print(f"note({m.note})   channel {m.channel + 1}   velocity {velocity:.2f}")
         elif m.type == "control_change":
+            self.last = ("cc", m.channel + 1, m.control), m.value / 127, time.monotonic()
             self.controls.knob(m.channel + 1, m.control, m.value / 127)
             if self.echo:
                 print(f"cc({m.control})   channel {m.channel + 1}   value {m.value / 127:.2f}")
