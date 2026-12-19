@@ -5,6 +5,8 @@ import difflib
 import queue
 import sys
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,6 +17,8 @@ from .nodes import Node
 from .signals import to_signal
 
 MAX_VIDEO = 1920  # wider or taller video is scaled down to keep decoding quick
+MAX_TEXT = 1920
+CACHED_TEXT = 96  # drawn pages to keep, about 2 MB each
 
 
 class Media(Node):
@@ -26,7 +30,7 @@ class Media(Node):
     kind = "media"
     signals = ()
 
-    def __init__(self, key, fit, sharp=False):
+    def __init__(self, key, fit, sharp=False, grey=False):
         if fit not in ("cover", "contain"):
             raise ValueError(f"fit must be 'cover' or 'contain', not {fit!r}")
         size = "max" if fit == "cover" else "min"
@@ -37,7 +41,7 @@ class Media(Node):
             let q = p / """ + size + """(U[0].x / U[0].y / a, 1.0);
             let uv = vec2f(q.x / a, -q.y) * 0.5 + 0.5;
             let k = step(abs(uv - 0.5), vec2f(0.5));
-            return """ + read + " * k.x * k.y;")
+            return """ + read + (".rrrr" if grey else "") + " * k.x * k.y;")
         self.key = key
 
     def player(self):
@@ -162,20 +166,24 @@ def video(path, speed=1.0, restart=None, fit="cover") -> Node:
 
 # ---- images ----
 class Image(Media):
-    def __init__(self, path, fit, sharp):
-        super().__init__(("image", str(path), path.stat().st_mtime_ns), fit, sharp)
-        self.path = path
+    def __init__(self, source, fit, sharp):
+        if isinstance(source, Path):
+            key = ("image", str(source), source.stat().st_mtime_ns)
+        else:
+            key = ("image", source.size, source.mode, hash(source.tobytes()))
+        super().__init__(key, fit, sharp)
+        self.source = source
 
     def player(self):
-        return ImagePlayer(self.path)
+        return ImagePlayer(self.source)
 
 
 class ImagePlayer:
-    def __init__(self, path):
+    def __init__(self, source):
         from PIL import Image as Pil
-        with Pil.open(path) as file:
-            file.thumbnail((4096, 4096))
-            self.pixels = np.array(file.convert("RGBA"))
+        with Pil.open(source) if isinstance(source, Path) else source.copy() as picture:
+            picture.thumbnail((4096, 4096))
+            self.pixels = np.array(picture.convert("RGBA"))
         alpha = self.pixels[..., 3:].astype(np.uint16)
         self.pixels[..., :3] = self.pixels[..., :3] * alpha // 255
 
@@ -187,9 +195,15 @@ class ImagePlayer:
         pass
 
 
-def image(path, fit="cover", sharp=False) -> Node:
-    """A picture. Use sharp=True to keep pixel art crisp."""
-    return Image(_find(path), fit, sharp)
+def image(source, fit="cover", sharp=False) -> Node:
+    """A picture, from a file, a Pillow image or a uint8 array.
+
+    Use sharp=True to keep pixel art crisp.
+    """
+    from PIL import Image as Pil
+    if isinstance(source, np.ndarray):
+        source = Pil.fromarray(source)
+    return Image(source if isinstance(source, Pil.Image) else _find(source), fit, sharp)
 
 
 def _find(path) -> Path:
@@ -206,7 +220,7 @@ def _find(path) -> Path:
 class Text(Media):
     def __init__(self, pages, index, size, fonts, font_index, width):
         # Keyed by looks rather than words, so editing lyrics live reuses the texture.
-        super().__init__(("text",), "cover")
+        super().__init__(("text",), "cover", grey=True)
         self.pages, self.size, self.fonts, self.width = pages, size, fonts, width
         self.index, self.font_index = to_signal(index), to_signal(font_index)
 
@@ -215,53 +229,97 @@ class Text(Media):
 
 
 class TextPlayer:
+    """Draws pages in the background: a large one takes longer than a frame."""
+
     def __init__(self):
         self.shown = None
+        self.prepared = None
+        self.pool = ThreadPoolExecutor(1)
+        self.jobs: dict = {}
 
     def update(self, node, ctx, size, visible):
         page = node.pages[int(node.index.eval(ctx)) % len(node.pages)]
         font = node.fonts[int(node.font_index.eval(ctx)) % len(node.fonts)]
-        wanted = (page, font, node.size, node.width, size)
-        if wanted == self.shown or not visible:
+        scale = min(1, MAX_TEXT / max(size))
+        canvas = (max(round(size[0] * scale), 1), max(round(size[1] * scale), 1))
+        look = (node.size, node.width, canvas)
+        wanted = (page, font, *look)
+        if ctx.offline:
+            if wanted == self.shown or not visible:
+                return None
+            self.shown = wanted
+            return draw_text(*wanted)
+
+        self.jobs = {k: job for k, job in self.jobs.items() if not job.done()
+                     or k == wanted or job.exception()}
+        if wanted != self.shown and wanted not in self.jobs:
+            self.jobs[wanted] = self.pool.submit(draw_text, *wanted)
+        # Get every page ready in the main font, then this page in the others.
+        upcoming = (tuple(node.pages), tuple(node.fonts), page, look)
+        if upcoming != self.prepared:
+            self.prepared = upcoming
+            for k in [*((p, node.fonts[0], *look) for p in node.pages),
+                      *((page, f, *look) for f in node.fonts)][:CACHED_TEXT // 2]:
+                if k not in self.jobs:
+                    self.jobs[k] = self.pool.submit(self._prepare, k)
+        job = self.jobs.get(wanted)
+        if wanted == self.shown or not visible or job is None or not job.done():
             return None
         self.shown = wanted
-        return draw_text(*wanted)
+        return job.result()
+
+    @staticmethod
+    def _prepare(look):
+        time.sleep(0.02)  # leave gaps, so getting ready never competes with drawing
+        return draw_text(*look)
 
     def close(self):
-        pass
+        self.pool.shutdown(wait=False, cancel_futures=True)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=CACHED_TEXT)
 def draw_text(page, font_path, size, width, canvas):
     """White text centred on a transparent canvas, wrapped, and shrunk if it won't fit."""
     from PIL import Image as Pil
     from PIL import ImageDraw, ImageFont
+
+    def load(pixels):
+        return (ImageFont.truetype(font_path, pixels) if font_path
+                else ImageFont.load_default(pixels))
+
     w, h = canvas
-    picture = Pil.new("L", canvas)
-    draw = ImageDraw.Draw(picture)
+    # Widths grow in step with font size, so measure once and do the fitting as arithmetic.
+    ruler = load(100)
+    space = ruler.getlength(" ") / 100
+    lines = [[(word, ruler.getlength(word) / 100) for word in line.split()]
+             for line in page.split("\n")]
+    line_height = sum(ruler.getmetrics()) / 100 * 1.05
     pixels = max(size * h / 2, 4)
     while True:
-        font = (ImageFont.truetype(font_path, pixels) if font_path
-                else ImageFont.load_default(pixels))
-        lines = []
-        for line in page.split("\n"):
-            current = ""
-            for word in line.split():
-                joined = f"{current} {word}".strip()
-                if current and draw.textlength(joined, font) > w * width:
-                    lines.append(current)
-                    current = word
-                else:
-                    current = joined
-            lines.append(current)
-        words = "\n".join(lines)
-        box = draw.multiline_textbbox((0, 0), words, font, align="center")
-        if pixels <= 4 or (box[2] - box[0] <= w * max(width, 0.01) and box[3] - box[1] <= h * 0.95):
+        wrapped, widest = [], 0.0
+        for line in lines:
+            row, length = [], 0.0
+            for word, word_length in line:
+                if row and (length + space + word_length) * pixels > w * width:
+                    wrapped.append(" ".join(row))
+                    widest = max(widest, length)
+                    row, length = [], 0.0
+                length += word_length + (space if row else 0)
+                row.append(word)
+            wrapped.append(" ".join(row))
+            widest = max(widest, length)
+        if pixels <= 4 or (widest * pixels <= w * max(width, 0.01)
+                           and len(wrapped) * line_height * pixels <= h * 0.98):
             break
-        pixels = max(pixels * 0.92, 4)
-    draw.multiline_text(((w - box[0] - box[2]) / 2, (h - box[1] - box[3]) / 2), words,
-                        fill=255, font=font, align="center")
-    return np.repeat(np.array(picture)[..., None], 4, axis=2)
+        pixels = max(pixels * 0.96, 4)
+
+    picture = Pil.new("L", canvas)
+    draw = ImageDraw.Draw(picture)
+    font, step = load(pixels), line_height * pixels
+    for i, line in enumerate(wrapped):
+        draw.text((w / 2, h / 2 + (i - (len(wrapped) - 1) / 2) * step), line,
+                  fill=255, font=font, anchor="mm")
+    return np.array(picture)
 
 
 def text(words, index=0, size=0.3, font="Arial Black", font_index=0, width=0.9) -> Node:

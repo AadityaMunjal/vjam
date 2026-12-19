@@ -191,9 +191,13 @@ class Node:
             return vec4f(mix(b.rgb, a.rgb, k), max(k, b.a));""", below)
 
     # ---- effects that need a finished image ----
-    def buffer(self):
-        """Draw to a texture first. Speeds up heavy nodes that are sampled many times."""
-        return Buffer(self)
+    def buffer(self, height=None, sharp=False):
+        """Draw to a texture first. Speeds up heavy nodes that are sampled many times.
+
+        Give a `height` in pixels to draw at a lower resolution, which is far faster for
+        heavy shaders. sharp=True keeps the enlarged pixels square.
+        """
+        return Buffer(self, height, sharp)
 
     def blur(self, radius=0.03):
         def one(src, d):
@@ -224,11 +228,18 @@ class Node:
 class Buffer(Node):
     kind = "buffer"
 
-    def __init__(self, src):
-        super().__init__(inputs=(src,))
+    height = None  # None is full resolution
+    sharp = False
 
-    def buffer(self):
-        return self
+    def __init__(self, src, height=None, sharp=False):
+        super().__init__(inputs=(src,))
+        if height is not None and (not isinstance(height, int) or height < 1):
+            raise ValueError(f"height must be a whole number of pixels, not {height!r}")
+        self.height, self.sharp = height, sharp
+
+    def buffer(self, height=None, sharp=False):
+        # Already a full-size texture, so there's nothing to add.
+        return self if height is self.height is None else Buffer(self, height, sharp)
 
 
 class Feedback(Buffer):

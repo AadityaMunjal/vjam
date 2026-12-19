@@ -171,3 +171,26 @@ def test_helpful_errors(tmp_path):
         lv.text("hi", font="Papyruss")
     with pytest.raises(TypeError, match="scenes"):
         lv.scenes([red])
+
+
+def test_effects_work_on_scenes():
+    stage = lv.scenes({"1": red, "2": green})
+    for name in dir(lv.Node):
+        if not name.startswith("_") and callable(getattr(lv.Node, name)):
+            assert callable(getattr(stage, name)), f"Scenes hides Node.{name}"
+    assert Show(stage.mix(blue, 1)).frame() == BLUE
+
+
+def test_image_from_array():
+    show = Show(lv.image(np.full((4, 4, 3), (0, 255, 0), np.uint8)))
+    assert show.frame() == GREEN
+
+
+@pytest.mark.parametrize("sharp", [False, True])
+def test_low_resolution_buffer(sharp):
+    show = Show(lv.gradient().buffer(height=4, sharp=sharp))
+    show.frame()
+    assert (len(np.unique(show.image[32, :, 0])) == 4) == sharp
+    half = Show(lv.scenes({"1": lv.rect(1, 2, soft=0).move(0.5).buffer(height=8)}))
+    half.frame()
+    assert half.image[32, 60, 0] == 255 and half.image[32, 4, 0] == 0

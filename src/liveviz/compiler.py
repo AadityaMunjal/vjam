@@ -75,6 +75,7 @@ class Pass:
     # last frame's version of pass i, or ("media", i).
     reads: list[tuple[str, int]] = field(default_factory=list)
     feedback: bool = False
+    height: int | None = None  # None is full resolution
     scenes: Scenes | None = None  # if set, `reads` lists every scene and two are bound
 
 
@@ -106,7 +107,7 @@ def compile_graph(root: Node) -> Graph:
             schedule(c, seen)
         if isinstance(n, Buffer):
             texture_of[id(n)] = len(passes)
-            passes.append(Pass(feedback=n.kind == "feedback"))
+            passes.append(Pass(feedback=n.kind == "feedback", height=n.height))
             tops.append(n if isinstance(n, Scenes) else n.inputs[0])
 
     def emit(top: Node, pas: Pass) -> str:
@@ -125,7 +126,12 @@ def compile_graph(root: Node) -> Graph:
             audio[0] |= n.needs_audio
             if isinstance(n, Buffer):
                 tex = texture("pass", texture_of[id(n)])
-                body = f"return textureSampleLevel({tex}, samp, to_uv(p), 0.0);"
+                if n.sharp:
+                    body = (f"let d = vec2f(textureDimensions({tex})); let uv = to_uv(p);"
+                            f"return textureLoad({tex}, vec2i(clamp(uv, vec2f(0.0),"
+                            f" vec2f(0.99999)) * d), 0);")
+                else:
+                    body = f"return textureSampleLevel({tex}, samp, to_uv(p), 0.0);"
             elif n.kind == "previous":
                 if id(n.owner) not in texture_of:
                     raise ValueError("a feedback's previous frame can only be used "
@@ -163,15 +169,19 @@ def compile_graph(root: Node) -> Graph:
         main = visit(top)
         textures = "".join(f"@group(0) @binding({i + 2}) var tex{i}: texture_2d<f32>;\n"
                            for i in range(len(pas.reads)))
+        size = (f"vec2f(max(floor(U[0].x / U[0].y * {pas.height}.0 + 0.5), 1.0), {pas.height}.0)"
+                if pas.height else "U[0].xy")
         # The clamp stops feedback from running away to infinity.
         return PRELUDE + textures + "\n".join(functions) + f"""
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {{
-    let uv = pos.xy / U[0].xy * 2.0 - 1.0;
+    let uv = pos.xy / {size} * 2.0 - 1.0;
     let p = vec2f(uv.x * U[0].x / U[0].y, -uv.y);
     return clamp({main}(p), vec4f(-16.0), vec4f(16.0));
 }}
 """
 
+    if isinstance(root, Buffer):
+        root = root.buffer()  # the final image is always full resolution
     schedule(root, set())
     if not isinstance(root, Buffer):
         passes.append(Pass())
@@ -183,7 +193,7 @@ def compile_graph(root: Node) -> Graph:
             pas.scenes = top
             pas.reads = [("pass", texture_of[id(n)]) for n in top.inputs]
             pas.source = SCENES.replace("MIX", str(len(params)))
-            params.append(Signal(lambda c, s=top: s.mix))
+            params.append(Signal(lambda c, s=top: s.progress))
         else:
             pas.source = emit(top, pas)
     return Graph(passes, params, audio[0], media)

@@ -24,7 +24,7 @@ class Scenes(Buffer):
         # Named by its keys, so a reload stays on the scene that was showing.
         self.name = ("scenes", *(x.name for x in self.triggers))
         self.current = self.previous = 0
-        self.mix = 1.0  # 0 is all previous, 1 is all current
+        self.progress = 1.0  # 0 is all previous, 1 is all current
 
     def update(self, ctx):
         start = (0, 0, 1.0)
@@ -47,7 +47,7 @@ class Scenes(Buffer):
             if target != current:
                 current, previous, mix = target, current, 0.0 if fade > 0 else 1.0
             return current, previous, mix
-        self.current, self.previous, self.mix = ctx.controls.remember(
+        self.current, self.previous, self.progress = ctx.controls.remember(
             self.name, ctx, start, step)
 
 

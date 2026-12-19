@@ -86,7 +86,7 @@ class Program:
         if not p.scenes:
             return p.reads
         current = p.reads[p.scenes.current]
-        return [current, p.reads[p.scenes.previous] if p.scenes.mix < 1 else current]
+        return [current, p.reads[p.scenes.previous] if p.scenes.progress < 1 else current]
 
     def visible(self) -> set[int]:
         """Passes that end up on screen. Hidden scenes cost nothing."""
@@ -176,9 +176,14 @@ class Engine:
                 texture, program.drawn[i] = kept.pop(0)
                 program.textures.append(texture)
             else:
-                program.textures.append([self._texture() for _ in range(2 if p.feedback else 1)])
+                program.textures.append([self._texture(self._pass_size(p)) for _ in range(2 if p.feedback else 1)])
         program.size = self.size
         program.groups = {}
+
+    def _pass_size(self, p):
+        w, h = self.size
+        # Rounds halves up, unlike round(). Keep in step with the shader in compiler.py.
+        return (max(int(w / h * p.height + 0.5), 1), p.height) if p.height else self.size
 
     def _texture(self, size=None):
         return self.device.create_texture(
@@ -202,16 +207,17 @@ class Engine:
                 continue
             if pixels is None:
                 continue
-            h, w, _ = pixels.shape
+            h, w = pixels.shape[:2]
+            channels = 1 if pixels.ndim == 2 else 4
             if slot.texture is None or slot.texture.size[:2] != (w, h):
                 slot.texture = self.device.create_texture(
-                    size=(w, h, 1), format="rgba8unorm",
+                    size=(w, h, 1), format="r8unorm" if channels == 1 else "rgba8unorm",
                     usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
                 slot.view = slot.texture.create_view()
                 prog.groups = {}
             self.device.queue.write_texture(
                 {"texture": slot.texture}, np.ascontiguousarray(pixels),
-                {"bytes_per_row": w * 4, "rows_per_image": h}, (w, h, 1))
+                {"bytes_per_row": w * channels, "rows_per_image": h}, (w, h, 1))
 
     def _upload(self, frame: Frame):
         d, a = self.data, frame.audio
