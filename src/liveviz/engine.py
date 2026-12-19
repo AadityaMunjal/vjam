@@ -1,0 +1,200 @@
+"""Runs compiled graphs on the GPU."""
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass, field
+
+import numpy as np
+import wgpu
+
+from .audio import AudioLevels
+from .compiler import PARAM_OFFSET, UNIFORM_VEC4S, Graph, compile_graph
+from .signals import Signal
+
+FORMAT = "rgba16float"
+
+BLIT = """
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V {
+    let q = vec2f(f32(i & 1u) * 2.0, f32(i >> 1u) * 2.0);
+    return V(vec4f(q * 2.0 - 1.0, 0.0, 1.0), vec2f(q.x, 1.0 - q.y));
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+    return vec4f(clamp(textureSampleLevel(tex, samp, v.uv, 0.0).rgb, vec3f(0.0), vec3f(1.0)), 1.0);
+}
+"""
+
+
+@dataclass
+class Frame:
+    """What signals can see while being evaluated."""
+    time: float = 0.0
+    dt: float = 1 / 60
+    frame: int = 0
+    mouse: tuple = (0.0, 0.0, 0.0)
+    audio: AudioLevels = field(default_factory=AudioLevels)
+
+
+class Program:
+    """A compiled graph: pipelines ready to draw. Raises if any shader is invalid."""
+
+    def __init__(self, engine: "Engine", root):
+        self.graph: Graph = compile_graph(root)
+        self.steps = [engine.pipeline(p.source, len(p.reads)) for p in self.graph.passes]
+        self.values = [0.0 if isinstance(v, Signal) else float(v) for v in self.graph.params]
+        self.signals = [(i, v) for i, v in enumerate(self.graph.params) if isinstance(v, Signal)]
+        self.textures: list[list] = []  # one per pass, or two for feedback
+        self.size = None
+        self.groups: dict = {}
+        self.warned: set[str] = set()
+
+    def update(self, frame: Frame):
+        for i, s in self.signals:
+            try:
+                self.values[i] = s.eval(frame)
+            except Exception as e:  # a bad signal holds its last value; the show goes on
+                message = f"{type(e).__name__}: {e}"
+                if message not in self.warned:
+                    self.warned.add(message)
+                    print(f"liveviz: signal error, holding last value: {message}", file=sys.stderr)
+
+
+class Engine:
+    def __init__(self, device=None):
+        if device is None:
+            adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+            device = adapter.request_device_sync()
+        self.device = device
+        self.sampler = device.create_sampler(mag_filter="linear", min_filter="linear",
+                                             address_mode_u="mirror-repeat",
+                                             address_mode_v="mirror-repeat")
+        self.uniforms = device.create_buffer(
+            size=UNIFORM_VEC4S * 16, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        self.data = np.zeros(UNIFORM_VEC4S * 4, np.float32)
+        self.pipelines: dict[str, tuple] = {}
+        self.blits: dict[str, object] = {}
+        self.program: Program | None = None
+        self.size = (1280, 720)
+
+    # ---- building ----
+    def pipeline(self, source, n_textures):
+        # Keyed by source, so reloading a sketch only recompiles the shaders that changed.
+        if source not in self.pipelines:
+            stage = wgpu.ShaderStage.FRAGMENT
+            entries = [{"binding": 0, "visibility": stage, "buffer": {"type": "uniform"}},
+                       {"binding": 1, "visibility": stage, "sampler": {"type": "filtering"}}]
+            entries += [{"binding": i + 2, "visibility": stage, "texture": {}}
+                        for i in range(n_textures)]
+            layout = self.device.create_bind_group_layout(entries=entries)
+            self.pipelines[source] = (self._make(source, layout, FORMAT), layout)
+        return self.pipelines[source]
+
+    def _make(self, source, layout, fmt):
+        module = self.device.create_shader_module(code=source)
+        return self.device.create_render_pipeline(
+            layout=self.device.create_pipeline_layout(bind_group_layouts=[layout]),
+            vertex={"module": module, "entry_point": "vs"},
+            fragment={"module": module, "entry_point": "fs", "targets": [{"format": fmt}]},
+            primitive={"topology": "triangle-list"})
+
+    def load(self, root):
+        """Swap in a new graph. If it fails to compile, the current one is untouched."""
+        new = Program(self, root)
+        self._allocate(new, previous=self.program)
+        self.program = new
+        self.pipelines = {p.source: self.pipelines[p.source] for p in new.graph.passes}
+
+    def _allocate(self, program, previous=None):
+        kept = []
+        if previous is not None and previous.size == self.size:
+            kept = [tex for p, tex in zip(previous.graph.passes, previous.textures) if p.feedback]
+        program.textures = []
+        for p in program.graph.passes:
+            if p.feedback and kept:
+                # Carry trails over a reload, so saving the file doesn't blank the screen.
+                program.textures.append(kept.pop(0))
+            else:
+                program.textures.append([self._texture() for _ in range(2 if p.feedback else 1)])
+        program.size = self.size
+        program.groups = {}
+
+    def _texture(self):
+        return self.device.create_texture(
+            size=(*self.size, 1), format=FORMAT,
+            usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.TEXTURE_BINDING,
+        ).create_view()
+
+    def resize(self, width, height):
+        limit = self.device.limits["max-texture-dimension-2d"]
+        self.size = (min(max(int(width), 1), limit), min(max(int(height), 1), limit))
+
+    # ---- drawing ----
+    def _upload(self, frame: Frame):
+        d, a = self.data, frame.audio
+        d[:8] = (*self.size, frame.time, frame.frame, *frame.mouse, 0)
+        d[8:72] = a.spectrum
+        d[72:200] = a.waveform
+        values = self.program.values
+        d[PARAM_OFFSET * 4:PARAM_OFFSET * 4 + len(values)] = np.clip(values, -1e30, 1e30)
+        self.device.queue.write_buffer(self.uniforms, 0, d)
+
+    def _draw(self, encoder, view, pipeline, group):
+        rp = encoder.begin_render_pass(color_attachments=[
+            {"view": view, "load_op": "clear", "store_op": "store", "clear_value": (0, 0, 0, 1)}])
+        rp.set_pipeline(pipeline)
+        rp.set_bind_group(0, group)
+        rp.draw(3)
+        rp.end()
+
+    def draw(self, frame: Frame, target, target_format):
+        """Render one frame into a texture view."""
+        prog = self.program
+        if prog.size != self.size:
+            self._allocate(prog)
+        prog.update(frame)
+        self._upload(frame)
+        encoder = self.device.create_command_encoder()
+        now = frame.frame % 2
+
+        def view(index, previous=False):
+            pair = prog.textures[index]
+            return pair[0] if len(pair) == 1 else pair[1 - now if previous else now]
+
+        for i, (p, (pipeline, layout)) in enumerate(zip(prog.graph.passes, prog.steps)):
+            if (i, now) not in prog.groups:
+                entries = [{"binding": 0, "resource": {"buffer": self.uniforms}},
+                           {"binding": 1, "resource": self.sampler}]
+                entries += [{"binding": j + 2, "resource": view(*r)}
+                            for j, r in enumerate(p.reads)]
+                prog.groups[i, now] = self.device.create_bind_group(layout=layout, entries=entries)
+            self._draw(encoder, view(i), pipeline, prog.groups[i, now])
+
+        pipeline, layout = self._blit(target_format)
+        if ("blit", now) not in prog.groups:
+            prog.groups["blit", now] = self.device.create_bind_group(layout=layout, entries=[
+                {"binding": 0, "resource": view(len(prog.steps) - 1)},
+                {"binding": 1, "resource": self.sampler}])
+        self._draw(encoder, target, pipeline, prog.groups["blit", now])
+        self.device.queue.submit([encoder.finish()])
+
+    def _blit(self, fmt):
+        if fmt not in self.blits:
+            stage = wgpu.ShaderStage.FRAGMENT
+            layout = self.device.create_bind_group_layout(entries=[
+                {"binding": 0, "visibility": stage, "texture": {}},
+                {"binding": 1, "visibility": stage, "sampler": {"type": "filtering"}}])
+            self.blits[fmt] = (self._make(BLIT, layout, fmt), layout)
+        return self.blits[fmt]
+
+    def read(self, frame: Frame) -> np.ndarray:
+        """Render one frame and return it as a (height, width, 4) uint8 array."""
+        w, h = self.size
+        tex = self.device.create_texture(
+            size=(w, h, 1), format="rgba8unorm",
+            usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC)
+        self.draw(frame, tex.create_view(), "rgba8unorm")
+        data = self.device.queue.read_texture(
+            {"texture": tex}, {"bytes_per_row": w * 4, "rows_per_image": h}, (w, h, 1))
+        return np.frombuffer(data, np.uint8).reshape(h, w, 4)

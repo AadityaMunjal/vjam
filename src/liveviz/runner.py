@@ -1,0 +1,235 @@
+"""Loads sketches, and shows them live or renders them to a file."""
+from __future__ import annotations
+
+import os
+import struct
+import subprocess
+import sys
+import time
+import traceback
+import zlib
+from pathlib import Path
+
+from .engine import Engine, Frame
+from .nodes import Node
+
+_collecting: list | None = None  # set while a sketch is being loaded
+
+
+def out(node):
+    """Show a node on screen. If called more than once, the last call wins."""
+    if not isinstance(node, Node):
+        raise TypeError(f"out() needs a node, got {type(node).__name__}")
+    if _collecting is not None:
+        _collecting.append(node)
+        return
+    # Reached when the sketch is started directly, as `python sketch.py`.
+    path = getattr(sys.modules.get("__main__"), "__file__", None)
+    if path is None:
+        raise RuntimeError("out() needs a sketch file; run it with: liveviz run sketch.py")
+    run_live(path)
+    sys.exit()
+
+
+def load_sketch(path) -> Node:
+    """Execute a sketch file and return the node it passed to out()."""
+    global _collecting
+    path = Path(path).resolve()
+    code = compile(path.read_text(encoding="utf-8"), str(path), "exec")
+    folder = str(path.parent)
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    _collecting = []
+    try:
+        exec(code, {"__name__": "__main__", "__file__": str(path)})
+        if not _collecting:
+            raise RuntimeError(f"{path.name} never called out(), so there's nothing to show")
+        return _collecting[-1]
+    finally:
+        _collecting = None
+
+
+class Live:
+    """Reloads a sketch whenever its file changes, keeping the last version that worked."""
+
+    def __init__(self, path, engine):
+        self.path = Path(path)
+        self.engine = engine
+        self.stamp = self._stat()
+
+    def _stat(self):
+        try:
+            s = os.stat(self.path)
+            return s.st_mtime_ns, s.st_size
+        except OSError:  # some editors briefly remove the file while saving
+            return None
+
+    def load(self) -> bool:
+        start = time.perf_counter()
+        try:
+            self.engine.load(load_sketch(self.path))
+        except (Exception, SystemExit):
+            traceback.print_exc()
+            return False
+        print(f"liveviz: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
+        return True
+
+    def poll(self):
+        stamp = self._stat()
+        if stamp is None or stamp == self.stamp:
+            return
+        self.stamp = stamp
+        if not self.load():
+            print("liveviz: still showing the last working version", file=sys.stderr)
+
+
+def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None):
+    import glfw
+    from rendercanvas.glfw import RenderCanvas, loop
+
+    from .audio import AudioLevels, LiveInput
+
+    engine = Engine()
+    live = Live(path, engine)
+    if not live.load():
+        raise SystemExit(1)
+
+    canvas = RenderCanvas(size=size, title=f"liveviz: {Path(path).name}",
+                          update_mode="continuous", max_fps=60)
+    context = canvas.get_context("wgpu")
+    # Avoid sRGB formats: they would brighten colours a second time.
+    fmt = context.get_preferred_format(engine.device.adapter).removesuffix("-srgb")
+    context.configure(device=engine.device, format=fmt)
+
+    state = dict(audio=None, mouse=(0.0, 0.0, 0.0), frame=0, last=time.perf_counter(),
+                 time=0.0, polled=0.0, windowed=None, save=False, error=None)
+
+    def draw():
+        now = time.perf_counter()
+        dt = min(now - state["last"], 0.1)  # don't leap ahead after a stall
+        state["last"] = now
+        state["time"] += dt
+        state["frame"] += 1
+        if now - state["polled"] > 0.1:
+            state["polled"] = now
+            live.poll()
+        if engine.program.graph.needs_audio and state["audio"] is None:
+            state["audio"] = LiveInput(device)
+        levels = state["audio"].update(dt) if state["audio"] else AudioLevels()
+        w, h = canvas.get_physical_size()
+        engine.resize(w * scale, h * scale)
+        frame = Frame(state["time"], dt, state["frame"], state["mouse"], levels)
+        if state["save"]:
+            state["save"] = False
+            name = f"screenshot-{time.strftime('%Y%m%d-%H%M%S')}.png"
+            write_png(name, engine.read(frame))
+            print(f"liveviz: saved {name}")
+        engine.draw(frame, context.get_current_texture().create_view(), fmt)
+        if seconds is not None and state["time"] >= seconds:
+            print(f"liveviz: drew {state['frame']} frames in {state['time']:.1f} s")
+            canvas.close()
+
+    def toggle_fullscreen():
+        window = canvas._window
+        if state["windowed"]:
+            x, y, w, h = state["windowed"]
+            glfw.set_window_monitor(window, None, x, y, w, h, 0)
+            state["windowed"] = None
+        else:
+            state["windowed"] = (*glfw.get_window_pos(window), *glfw.get_window_size(window))
+            monitor = glfw.get_primary_monitor()
+            mode = glfw.get_video_mode(monitor)
+            glfw.set_window_monitor(window, monitor, 0, 0, mode.size.width, mode.size.height,
+                                    mode.refresh_rate)
+
+    def pointer(e):
+        w, h = canvas.get_logical_size()
+        down = state["mouse"][2]
+        if e["event_type"] != "pointer_move":
+            down = float(e["event_type"] == "pointer_down")
+        state["mouse"] = (e["x"] / max(w, 1) * 2 - 1, 1 - e["y"] / max(h, 1) * 2, down)
+
+    def key(e):
+        if e["key"] == "Escape":
+            canvas.close()
+        elif e["key"] == "f":
+            toggle_fullscreen()
+        elif e["key"] == "s":
+            state["save"] = True
+
+    canvas.add_event_handler(pointer, "pointer_move", "pointer_down", "pointer_up")
+    canvas.add_event_handler(key, "key_down")
+    canvas.request_draw(draw)
+    if fullscreen:
+        toggle_fullscreen()
+    print("liveviz: edit and save to update. Keys: f fullscreen, s screenshot, esc quit")
+    try:
+        loop.run()
+    finally:
+        if state["audio"]:
+            state["audio"].close()
+
+
+def frames(path, size, fps, count, audio=None):
+    """Yield `count` frames of a sketch as arrays, at an exact frame rate."""
+    from .audio import AudioLevels
+
+    engine = Engine()
+    engine.resize(*size)
+    engine.load(load_sketch(path))
+    for i in range(count):
+        levels = audio.at(i / fps, 1 / fps) if audio else AudioLevels()
+        yield engine.read(Frame(i / fps, 1 / fps, i, audio=levels))
+
+
+def render(path, output, seconds=None, size=(1280, 720), fps=60, audio=None):
+    """Render to .png (the last frame) or to a video (needs ffmpeg)."""
+    from .audio import FileInput
+
+    source = FileInput(audio) if audio else None
+    if seconds is None:
+        seconds = source.duration if source else 5.0
+    count = max(round(seconds * fps), 1)
+    images = frames(path, size, fps, count, source)
+    if str(output).lower().endswith(".png"):
+        for image in images:
+            pass
+        write_png(output, image)
+        return
+    w, h = size
+    command = ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba",
+               "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
+    if audio:
+        command += ["-i", str(audio), "-map", "0:v", "-map", "1:a", "-shortest"]
+    command += ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", str(output)]
+    first = next(images)  # load the sketch before ffmpeg touches the output file
+    process = subprocess.Popen(command, stdin=subprocess.PIPE)
+    try:
+        process.stdin.write(first.tobytes())
+        for i, image in enumerate(images, 2):
+            process.stdin.write(image.tobytes())
+            if i % fps == 0:
+                print(f"\rliveviz: {i}/{count} frames", end="", flush=True)
+        print()
+    except BrokenPipeError:
+        pass  # ffmpeg has already printed why it stopped
+    finally:
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+        code = process.wait()
+    if code:
+        raise RuntimeError("ffmpeg failed")
+
+
+def write_png(path, image):
+    h, w, _ = image.shape
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data)))
+    rows = b"".join(b"\0" + row.tobytes() for row in image)
+    Path(path).write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
