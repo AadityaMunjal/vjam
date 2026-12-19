@@ -13,6 +13,7 @@ from .controls import Controls
 from .signals import Signal
 
 FORMAT = "rgba16float"
+PREVIEW_HEIGHT = 216
 
 BLIT = """
 @group(0) @binding(0) var tex: texture_2d<f32>;
@@ -58,11 +59,9 @@ class Program:
                       for p in self.graph.passes]
         self.values = [0.0 if isinstance(v, Signal) else float(v) for v in self.graph.params]
         self.signals = [(i, v) for i, v in enumerate(self.graph.params) if isinstance(v, Signal)]
-        self.textures: list[list] = []  # one per pass, or two for feedback
-        self.size = None
-        self.groups: dict = {}
         self.media: list[MediaSlot] = []  # one per graph.media
-        self.drawn: dict[int, int] = {}  # pass -> the last frame it was drawn in
+        self.surface: Surface | None = None  # what's on screen
+        self.previews: Surface | None = None  # small copies of hidden scenes
         self.warned: set[str] = set()
 
     def update(self, frame: Frame):
@@ -88,15 +87,49 @@ class Program:
         current = p.reads[p.scenes.current]
         return [current, p.reads[p.scenes.previous] if p.scenes.progress < 1 else current]
 
-    def visible(self) -> set[int]:
-        """Passes that end up on screen. Hidden scenes cost nothing."""
-        found, todo = set(), [len(self.steps) - 1]
+    def visible(self, top=None) -> set[int]:
+        """Passes needed to draw pass `top`, or the final picture. Hidden scenes cost nothing."""
+        found, todo = set(), [len(self.steps) - 1 if top is None else top]
         while todo:
             i = todo.pop()
             if i not in found:
                 found.add(i)
                 todo += [j for kind, j in self.bound(i) if kind == "pass"]
         return found
+
+
+class Surface:
+    """The textures a graph draws into, at one size."""
+
+    def __init__(self, engine, graph, size, uniforms, previous=None):
+        self.size = size
+        self.uniforms = uniforms
+        self.groups: dict = {}
+        self.textures: list[list] = []  # one per pass, or two for feedback
+        self.latest = [0] * len(graph.passes)  # which of the two was drawn last
+        self.drawn: dict[int, int] = {}  # pass -> the last frame it was drawn in
+        # Carry trails over a reload, so saving the file doesn't blank the screen.
+        kept = previous.feedback_state if previous and previous.size == size else []
+        self._feedback_passes = [i for i, p in enumerate(graph.passes) if p.feedback]
+        for i, p in enumerate(graph.passes):
+            if p.feedback and kept:
+                pair, self.latest[i], self.drawn[i] = kept.pop(0)
+            else:
+                pair = [engine._texture(self._pass_size(p)) for _ in range(1 + p.feedback)]
+            self.textures.append(pair)
+
+    @property
+    def feedback_state(self):
+        return [(self.textures[i], self.latest[i], self.drawn.get(i, -9))
+                for i in self._feedback_passes]
+
+    def _pass_size(self, p):
+        w, h = self.size
+        # Rounds halves up, unlike round(). Keep in step with the shader in compiler.py.
+        return (max(int(w / h * p.height + 0.5), 1), p.height) if p.height else self.size
+
+    def view(self, i):
+        return self.textures[i][self.latest[i]]
 
 
 class Engine:
@@ -108,8 +141,10 @@ class Engine:
         self.sampler = device.create_sampler(mag_filter="linear", min_filter="linear",
                                              address_mode_u="mirror-repeat",
                                              address_mode_v="mirror-repeat")
-        self.uniforms = device.create_buffer(
-            size=UNIFORM_VEC4S * 16, usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST)
+        self.uniforms, self.preview_uniforms = (
+            device.create_buffer(size=UNIFORM_VEC4S * 16, usage=wgpu.BufferUsage.UNIFORM
+                                 | wgpu.BufferUsage.COPY_DST) for _ in range(2))
+        self.previewing = False  # keep small pictures of hidden scenes up to date
         self.data = np.zeros(UNIFORM_VEC4S * 4, np.float32)
         self.pipelines: dict[str, tuple] = {}
         self.blits: dict[str, object] = {}
@@ -157,33 +192,12 @@ class Engine:
                 if slot not in reused:
                     slot.player.close()
             raise
-        self._allocate(new, previous=self.program)
+        new.surface = Surface(self, new.graph, self.size, self.uniforms,
+                              self.program and self.program.surface)
         self.program = new
         for slot in old:
             slot.player.close()
         self.pipelines = {p.source: self.pipelines[p.source] for p in new.graph.passes}
-
-    def _allocate(self, program, previous=None):
-        kept = []
-        if previous is not None and previous.size == self.size:
-            kept = [(tex, previous.drawn.get(i, -9)) for i, (p, tex) in
-                    enumerate(zip(previous.graph.passes, previous.textures)) if p.feedback]
-        program.textures = []
-        program.drawn = {}
-        for i, p in enumerate(program.graph.passes):
-            if p.feedback and kept:
-                # Carry trails over a reload, so saving the file doesn't blank the screen.
-                texture, program.drawn[i] = kept.pop(0)
-                program.textures.append(texture)
-            else:
-                program.textures.append([self._texture(self._pass_size(p)) for _ in range(2 if p.feedback else 1)])
-        program.size = self.size
-        program.groups = {}
-
-    def _pass_size(self, p):
-        w, h = self.size
-        # Rounds halves up, unlike round(). Keep in step with the shader in compiler.py.
-        return (max(int(w / h * p.height + 0.5), 1), p.height) if p.height else self.size
 
     def _texture(self, size=None):
         return self.device.create_texture(
@@ -200,8 +214,10 @@ class Engine:
         prog = self.program
         shown = {j for i in visible for kind, j in prog.bound(i) if kind == "media"}
         for i, (node, slot) in enumerate(zip(prog.graph.media, prog.media)):
+            # A preview of a hidden video shows the frame it's paused on.
+            preview = self.previewing and (slot.view is None or node.key[0] != "video")
             try:
-                pixels = slot.player.update(node, frame, self.size, i in shown)
+                pixels = slot.player.update(node, frame, self.size, i in shown or preview)
             except Exception as e:
                 prog.warn(f"{node.key[0]}: {type(e).__name__}: {e}")
                 continue
@@ -214,7 +230,8 @@ class Engine:
                     size=(w, h, 1), format="r8unorm" if channels == 1 else "rgba8unorm",
                     usage=wgpu.TextureUsage.TEXTURE_BINDING | wgpu.TextureUsage.COPY_DST)
                 slot.view = slot.texture.create_view()
-                prog.groups = {}
+                for surface in filter(None, (prog.surface, prog.previews)):
+                    surface.groups = {}
             self.device.queue.write_texture(
                 {"texture": slot.texture}, np.ascontiguousarray(pixels),
                 {"bytes_per_row": w * channels, "rows_per_image": h}, (w, h, 1))
@@ -236,51 +253,90 @@ class Engine:
         rp.draw(3)
         rp.end()
 
-    def draw(self, frame: Frame, target, target_format):
-        """Render one frame into a texture view."""
+    def draw(self, frame: Frame, target=None, target_format=None):
+        """Render one frame, and copy it to a texture view if one is given."""
         prog = self.program
-        if prog.size != self.size:
-            self._allocate(prog)
+        if prog.surface.size != self.size:
+            prog.surface = Surface(self, prog.graph, self.size, self.uniforms)
         prog.update(frame)
         self._upload(frame)
         visible = prog.visible()
         self._update_media(frame, visible)
         encoder = self.device.create_command_encoder()
-        now = frame.frame % 2
+        self._run(encoder, prog.surface, visible, frame.frame)
+        if target is not None:
+            self._copy(encoder, target, target_format)
+        self.device.queue.submit([encoder.finish()])
 
-        def view(kind, i):
+    def _run(self, encoder, surface, wanted, frame=None):
+        """Draw some passes. Without a frame number, old trails are never thrown away."""
+        prog, before = self.program, list(surface.latest)
+
+        def resolve(kind, i):
+            if kind == "media":
+                return kind, i, 0
+            if kind == "pass":
+                return kind, i, surface.latest[i]
+            # A scene coming back on screen shouldn't show trails from its last visit.
+            if frame is not None and frame - surface.drawn.get(i, -9) > 1:
+                return "none", 0, 0
+            return kind, i, before[i]
+
+        def view(kind, i, which):
+            if kind == "none":
+                return self.black
             if kind == "media":
                 return prog.media[i].view or self.black
-            pair = prog.textures[i]
-            return pair[0] if len(pair) == 1 else pair[1 - now if kind == "previous" else now]
+            return surface.textures[i][which]
 
-        def resolve(read):
-            # A scene coming back on screen shouldn't show trails from its last visit.
-            kind, i = read
-            stale = kind == "previous" and frame.frame - prog.drawn.get(i, -9) > 1
-            return ("none", 0) if stale else read
-
-        for i in sorted(visible):
+        for i in sorted(wanted):
             pipeline, layout = prog.steps[i]
-            reads = tuple(resolve(r) for r in prog.bound(i))
-            key = (i, now, reads)
-            if key not in prog.groups:
-                entries = [{"binding": 0, "resource": {"buffer": self.uniforms}},
+            write = (before[i] + 1) % len(surface.textures[i])
+            reads = tuple(resolve(*r) for r in prog.bound(i))
+            key = (i, reads)
+            if key not in surface.groups:
+                entries = [{"binding": 0, "resource": {"buffer": surface.uniforms}},
                            {"binding": 1, "resource": self.sampler}]
-                entries += [{"binding": j + 2,
-                             "resource": self.black if r[0] == "none" else view(*r)}
-                            for j, r in enumerate(reads)]
-                prog.groups[key] = self.device.create_bind_group(layout=layout, entries=entries)
-            self._draw(encoder, view("pass", i), pipeline, prog.groups[key])
-        prog.drawn.update(dict.fromkeys(visible, frame.frame))
+                entries += [{"binding": j + 2, "resource": view(*r)} for j, r in enumerate(reads)]
+                surface.groups[key] = self.device.create_bind_group(layout=layout, entries=entries)
+            self._draw(encoder, surface.textures[i][write], pipeline, surface.groups[key])
+            surface.latest[i] = write
+        if frame is not None:
+            surface.drawn.update(dict.fromkeys(wanted, frame))
 
-        pipeline, layout = self._blit(target_format)
-        if ("blit", now) not in prog.groups:
-            prog.groups["blit", now] = self.device.create_bind_group(layout=layout, entries=[
-                {"binding": 0, "resource": view("pass", len(prog.steps) - 1)},
+    def _copy(self, encoder, target, fmt):
+        surface, last = self.program.surface, len(self.program.steps) - 1
+        pipeline, layout = self._blit(fmt)
+        key = ("blit", surface.latest[last])
+        if key not in surface.groups:
+            surface.groups[key] = self.device.create_bind_group(layout=layout, entries=[
+                {"binding": 0, "resource": surface.view(last)},
                 {"binding": 1, "resource": self.sampler}])
-        self._draw(encoder, target, pipeline, prog.groups["blit", now])
+        self._draw(encoder, target, pipeline, surface.groups[key])
+
+    # ---- previews ----
+    def draw_previews(self, tops):
+        """Draw small pictures of hidden passes, using the values from the last frame."""
+        prog = self.program
+        w, h = self.size
+        size = (max(round(w / h * PREVIEW_HEIGHT), 1), PREVIEW_HEIGHT)
+        if prog.previews is None or prog.previews.size != size:
+            prog.previews = Surface(self, prog.graph, size, self.preview_uniforms)
+        data = self.data.copy()
+        data[:2] = size
+        self.device.queue.write_buffer(self.preview_uniforms, 0, data)
+        encoder = self.device.create_command_encoder()
+        wanted = set().union(*(prog.visible(i) for i in tops))
+        self._run(encoder, prog.previews, wanted)
         self.device.queue.submit([encoder.finish()])
+
+    def scene_view(self, scenes_pass, n):
+        """The best picture there is of scene `n`: the real one if it's showing."""
+        prog = self.program
+        index = prog.graph.passes[scenes_pass].reads[n][1]
+        if index in prog.visible():
+            return prog.surface.view(index)
+        return prog.previews.view(index) if prog.previews else self.black
 
     def _blit(self, fmt):
         if fmt not in self.blits:
@@ -297,11 +353,18 @@ class Engine:
 
     def read(self, frame: Frame) -> np.ndarray:
         """Render one frame and return it as a (height, width, 4) uint8 array."""
-        w, h = self.size
+        self.draw(frame)
+        return self.capture()
+
+    def capture(self) -> np.ndarray:
+        """The frame that was last drawn."""
+        w, h = self.program.surface.size
         tex = self.device.create_texture(
             size=(w, h, 1), format="rgba8unorm",
             usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC)
-        self.draw(frame, tex.create_view(), "rgba8unorm")
+        encoder = self.device.create_command_encoder()
+        self._copy(encoder, tex.create_view(), "rgba8unorm")
+        self.device.queue.submit([encoder.finish()])
         data = self.device.queue.read_texture(
             {"texture": tex}, {"bytes_per_row": w * 4, "rows_per_image": h}, (w, h, 1))
         return np.frombuffer(data, np.uint8).reshape(h, w, 4)

@@ -164,12 +164,12 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         w, h = canvas.get_physical_size()
         engine.resize(w * scale, h * scale)
         frame = Frame(state["time"], dt, state["frame"], state["mouse"], levels, controls)
+        engine.draw(frame, context.get_current_texture().create_view(), fmt)
         if state["save"]:
             state["save"] = False
             name = f"screenshot-{time.strftime('%Y%m%d-%H%M%S')}.png"
-            write_png(name, engine.read(frame))
+            write_png(name, engine.capture())
             print(f"liveviz: saved {name}")
-        engine.draw(frame, context.get_current_texture().create_view(), fmt)
         if seconds is not None and state["time"] >= seconds:
             print(f"liveviz: drew {state['frame']} frames in {state['time']:.1f} s")
             canvas.close()

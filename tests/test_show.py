@@ -325,3 +325,19 @@ def test_key_clashes(tmp_path):
 ])
 def test_not_clashes(tmp_path, code):
     assert clash(tmp_path, code) == []
+
+
+def test_previews_show_hidden_scenes_without_disturbing_the_show(clip):
+    trail = lv.feedback(lv.solid(0.25, 0, 0), fade=1.0, blend="add")
+    stage = lv.scenes({"1": green, "2": blue, "3": trail, "4": lv.video(clip)})
+    plain, show = Show(stage), Show(stage)
+    show.engine.previewing = True
+    for _ in range(3):
+        plain.frame(), show.frame()
+        reads = show.engine.program.graph.passes[-1].reads
+        show.engine.draw_previews([i for _, i in reads[1:]])
+    assert (plain.image == show.image).all()
+    views = [show.engine.scene_view(len(show.engine.program.steps) - 1, n) for n in range(4)]
+    assert views[0] is show.engine.program.surface.view(reads[0][1])  # live, full size
+    assert views[1].size[:2] == (216, 216)
+    plain.engine.close(), show.engine.close()
