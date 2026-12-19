@@ -5,8 +5,7 @@ import difflib
 import queue
 import sys
 import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
@@ -229,55 +228,90 @@ class Text(Media):
 
 
 class TextPlayer:
-    """Draws pages in the background: a large one takes longer than a frame."""
+    """Draws pages on its own thread, since a large one takes longer than a frame.
+
+    The page being asked for always goes first. In between, it gets likely pages ready,
+    nearest first, so that stepping through them is instant.
+    """
 
     def __init__(self):
         self.shown = None
-        self.prepared = None
-        self.pool = ThreadPoolExecutor(1)
-        self.jobs: dict = {}
+        self.ready: OrderedDict = OrderedDict()  # least recently used first
+        self.wanted = None
+        self.upcoming: list = []
+        self.planned = None
+        self.closed = False
+        self.wake = threading.Condition()
+        self.thread = None
 
     def update(self, node, ctx, size, visible):
-        page = node.pages[int(node.index.eval(ctx)) % len(node.pages)]
+        at = int(node.index.eval(ctx)) % len(node.pages)
         font = node.fonts[int(node.font_index.eval(ctx)) % len(node.fonts)]
         scale = min(1, MAX_TEXT / max(size))
         canvas = (max(round(size[0] * scale), 1), max(round(size[1] * scale), 1))
         look = (node.size, node.width, canvas)
-        wanted = (page, font, *look)
+        wanted = (node.pages[at], font, *look)
         if ctx.offline:
             if wanted == self.shown or not visible:
                 return None
             self.shown = wanted
             return draw_text(*wanted)
 
-        self.jobs = {k: job for k, job in self.jobs.items() if not job.done()
-                     or k == wanted or job.exception()}
-        if wanted != self.shown and wanted not in self.jobs:
-            self.jobs[wanted] = self.pool.submit(draw_text, *wanted)
-        # Get every page ready in the main font, then this page in the others.
-        upcoming = (tuple(node.pages), tuple(node.fonts), page, look)
-        if upcoming != self.prepared:
-            self.prepared = upcoming
-            for k in [*((p, node.fonts[0], *look) for p in node.pages),
-                      *((page, f, *look) for f in node.fonts)][:CACHED_TEXT // 2]:
-                if k not in self.jobs:
-                    self.jobs[k] = self.pool.submit(self._prepare, k)
-        job = self.jobs.get(wanted)
-        if wanted == self.shown or not visible or job is None or not job.done():
-            return None
-        self.shown = wanted
-        return job.result()
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._work, daemon=True)
+            self.thread.start()
+        plan = (at, node.pages, node.fonts, look)
+        with self.wake:
+            if plan != self.planned:
+                self.planned = plan
+                near = sorted(range(len(node.pages)),
+                              key=lambda i: min((i - at) % len(node.pages),
+                                                (at - i) % len(node.pages)))
+                self.upcoming = [*((node.pages[i], node.fonts[0], *look) for i in near),
+                                 *((node.pages[at], f, *look) for f in node.fonts[1:])
+                                 ][:CACHED_TEXT // 2]
+                self.wake.notify()
+            if wanted not in self.ready:
+                if wanted != self.wanted:
+                    self.wanted = wanted
+                    self.wake.notify()
+                return None
+            self.ready.move_to_end(wanted)
+            if wanted == self.shown or not visible:
+                return None
+            self.shown = wanted
+            return self.ready[wanted]
 
-    @staticmethod
-    def _prepare(look):
-        time.sleep(0.02)  # leave gaps, so getting ready never competes with drawing
-        return draw_text(*look)
+    def _urgent(self):
+        return self.closed or (self.wanted is not None and self.wanted not in self.ready)
+
+    def _work(self):
+        while True:
+            with self.wake:
+                self.wake.wait_for(lambda: self._urgent() or self.upcoming)
+                if self.closed:
+                    return
+                look = self.wanted if self._urgent() else self.upcoming.pop(0)
+                if look in self.ready:
+                    continue
+            try:
+                picture = draw_text(*look)
+            except Exception as e:
+                print(f"liveviz: can't draw text: {e}", file=sys.stderr)
+                picture = np.zeros((1, 1), np.uint8)
+            with self.wake:
+                self.ready[look] = picture
+                while len(self.ready) > CACHED_TEXT:
+                    self.ready.popitem(last=False)
+                # Rest between pages nobody is waiting for, to leave time for drawing frames.
+                self.wake.wait_for(self._urgent, timeout=0.02)
 
     def close(self):
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        with self.wake:
+            self.closed = True
+            self.wake.notify()
 
 
-@lru_cache(maxsize=CACHED_TEXT)
 def draw_text(page, font_path, size, width, canvas):
     """White text centred on a transparent canvas, wrapped, and shrunk if it won't fit."""
     from PIL import Image as Pil

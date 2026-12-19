@@ -194,3 +194,29 @@ def test_low_resolution_buffer(sharp):
     half = Show(lv.scenes({"1": lv.rect(1, 2, soft=0).move(0.5).buffer(height=8)}))
     half.frame()
     assert half.image[32, 60, 0] == 255 and half.image[32, 4, 0] == 0
+
+
+def test_live_text_is_prompt():
+    """Stepping through prepared pages is instant, and a burst lands on the last one."""
+    import time
+    node = lv.text([f"PAGE {i}" for i in range(12)], index=lv.counter("right"),
+                   font=["Arial Black", None])
+    player, controls = node.player(), Controls()
+
+    def step(presses):
+        for _ in range(presses):
+            controls.press(("key", "right"))
+        controls.begin_frame()
+        player.update(node, Frame(controls=controls), (1280, 720), True)
+        return player.shown and player.shown[0]
+
+    def wait_for(page):
+        end = time.time() + 5
+        while step(0) != page:
+            assert time.time() < end
+            time.sleep(0.005)
+    wait_for("PAGE 0")
+    time.sleep(1.5)
+    assert step(1) == "PAGE 1"
+    assert step(3) == "PAGE 4"
+    player.close()
