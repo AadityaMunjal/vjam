@@ -19,7 +19,43 @@ uv run liveviz run examples/hello.py
 Python only describes the picture. It is compiled to shaders that run on the GPU.
 If a save has a mistake in it, the error is printed and the last working version keeps playing.
 
-Keys: `f` fullscreen, `s` screenshot, `esc` quit.
+Shortcuts use cmd or ctrl, so every plain key is free to play: `cmd+F` fullscreen,
+`cmd+S` screenshot, `cmd+Q` quit.
+
+## Playing live
+
+```python
+flash = (key("j") | note(36)).hit(0.4)          # keyboard or MIDI pad
+beat = tempo(120, tap="space")                  # tap along to set the tempo
+
+stage = scenes({
+    "1": video("loop.mp4", restart="r"),
+    "2": noise(cc(21).range(1, 10)),            # a knob
+    key("3") | note(38): circle(0.3 + beat.pulse * 0.2),
+}, fade=0.5, next="right", prev="left")
+
+out((stage + flash).glitch(key("q")))
+```
+
+`examples/show.py` is a small set to start from.
+
+| | |
+|---|---|
+| `key("q")`, `note(36)` | 1 (or the velocity) while held; join with <code>&#124;</code> |
+| `.hit(decay)` | jumps up when pressed, then fades |
+| `.toggle()` | on/off |
+| `cc(21, start=0.5)` | knob or fader, 0 to 1 |
+| `counter("right", "left")` | counts up and down, for stepping through pages |
+| `radio("a", "s", off=True)` | which was pressed last: 1, 2... or 0 for off |
+| `tempo(120, tap="space")` | `.pulse` `.phase` `.bar` `.beats` `.bpm` |
+| `rand(lo, hi, rate)` | jumps to a new random value |
+
+- Only the scene on screen is drawn, so a set can have as many as you like.
+- Saving keeps your scene, toggles, knobs, tempo and video position.
+- Run `liveviz midi` and hit things to find their numbers. Controllers can be plugged in or
+  swapped while running.
+- `liveviz run show.py --display 2` goes fullscreen on a projector.
+- Keys only reach the show while its window is focused. MIDI works either way.
 
 ## Nodes
 
@@ -28,8 +64,8 @@ Angles, rotation speeds and hues are in turns, so `0.25` is a quarter turn.
 
 | | |
 |---|---|
-| Sources | `noise` `color_noise` `voronoi` `osc` `circle` `ring` `polygon` `rect` `gradient` `solid` `spectrum` `waveform` `shader` |
-| Position | `.zoom` `.rotate` `.move` `.scroll` `.tile` `.mirror` `.kaleido` `.pixelate` `.swirl` `.displace` `.rgb_shift` |
+| Sources | `noise` `color_noise` `voronoi` `osc` `circle` `ring` `polygon` `rect` `gradient` `solid` `spectrum` `waveform` `video` `image` `text` `shader` |
+| Position | `.zoom` `.rotate` `.move` `.scroll` `.tile` `.mirror` `.kaleido` `.pixelate` `.swirl` `.displace` `.rgb_shift` `.glitch` |
 | Colour | `.hue` `.saturate` `.brightness` `.contrast` `.gamma` `.invert` `.threshold` `.posterize` `.tint` `.palette` |
 | Combine | `+ - * /` `.mix` `.lighten` `.darken` `.diff` `.screen` `.mask` `.over` |
 | Effects | `.blur` `.bloom` `.feedback` `.buffer` `.shader` |
@@ -70,7 +106,8 @@ uv run liveviz render sketch.py out.mp4 --audio song.mp3   # needs ffmpeg
 uv run liveviz render sketch.py still.png --seconds 3
 ```
 
-If the live window is slow, `--scale 0.5` renders at half resolution.
+If the live window is slow, `--scale 0.5` renders at half resolution, and
+`.buffer(height=360)` does the same for one heavy node.
 
 ## Tests
 
