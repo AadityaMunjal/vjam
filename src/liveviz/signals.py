@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import random
 
 
 class Signal:
@@ -53,6 +54,10 @@ class Signal:
 
     def clamp(self, lo=0.0, hi=1.0):
         return Signal(lambda c: min(max(self.eval(c), lo), hi), (self,))
+
+    def equals(self, value):
+        """1 while the signal equals `value`, else 0."""
+        return Signal(lambda c: float(abs(self.eval(c) - value) < 1e-6), (self,))
 
     def smooth(self, seconds=0.2):
         """Ease towards the value instead of jumping to it."""
@@ -115,6 +120,18 @@ def lfo(freq=1.0, lo=0.0, hi=1.0, shape="sine") -> Signal:
     phase = freq.integrate() if isinstance(freq, Signal) else t * freq
     wave = Signal(lambda c: shapes[shape](phase.eval(c) % 1.0), (phase,))
     return wave.range(lo, hi)
+
+
+def rand(lo=0.0, hi=1.0, rate=30) -> Signal:
+    """A new random number `rate` times a second."""
+    state = [None, 0.0]
+
+    def step(c):
+        tick = math.floor(c.time * rate)
+        if tick != state[0]:
+            state[:] = tick, random.uniform(lo, hi)
+        return state[1]
+    return Signal(step)
 
 
 class _Mouse:

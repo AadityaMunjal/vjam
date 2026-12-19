@@ -1,0 +1,261 @@
+"""Things you play: keyboard keys, MIDI notes and knobs, and what they can drive."""
+from __future__ import annotations
+
+import math
+import sys
+import time
+from collections import deque
+
+from .signals import Signal, to_signal
+
+
+class Controls:
+    """What's pressed and where the knobs are.
+
+    One of these lasts the whole session, so reloading a sketch keeps the current
+    scene, toggles, knob positions and tempo.
+    """
+
+    def __init__(self):
+        self.queue = deque()  # filled from other threads, drained once per frame
+        self.events: list[tuple] = []
+        self.held: dict[tuple, float] = {}  # ("key", "q") or ("note", channel, 36) -> velocity
+        self.cc: dict[tuple, float] = {}  # (channel, number) -> 0..1
+        self.memory: dict = {}
+
+    def press(self, source, velocity=1.0):
+        self.queue.append((source, velocity))
+
+    def release(self, source):
+        self.queue.append((source, 0.0))
+
+    def knob(self, channel, number, value):
+        self.queue.append((("cc", channel, number), value))
+
+    def begin_frame(self):
+        self.events = []
+        while self.queue:
+            source, value = self.queue.popleft()
+            if source[0] == "cc":
+                self.cc[source[1:]] = self.cc[None, source[2]] = value
+                continue
+            if value > 0:
+                self.held[source] = value
+                self.events.append((source, value))
+            else:
+                self.held.pop(source, None)
+
+    def remember(self, name, ctx, start, step):
+        """State that outlives reloads. Steps once per frame however many signals share it."""
+        value, last = self.memory.get(name, (start, None))
+        if last is not ctx:
+            value = step(value)
+            self.memory[name] = (value, ctx)
+        return value
+
+
+class Trigger(Signal):
+    """A key or note. As a number it is 1 (or the note's velocity) while held, else 0."""
+
+    def __init__(self, name, matches):
+        self.name = name
+        self.matches = matches
+        super().__init__(self._held)
+
+    def _held(self, ctx):
+        held = [v for s, v in ctx.controls.held.items() if self.matches(s)]
+        # Include presses, so a tap shorter than one frame still shows.
+        return max([*held, *self.presses(ctx)], default=0.0)
+
+    def presses(self, ctx) -> list[float]:
+        """Velocity of each press since the last frame."""
+        return [v for s, v in ctx.controls.events if self.matches(s)]
+
+    def __or__(self, other):
+        """Either one: key("j") | note(36)"""
+        other = to_trigger(other)
+        return Trigger(f"{self.name}|{other.name}",
+                       lambda s: self.matches(s) or other.matches(s))
+
+    def hit(self, decay=0.3):
+        """Jump to 1 (or the velocity) when pressed, then fade out over `decay` seconds."""
+        level = [0.0]
+
+        def step(c):
+            level[0] *= math.exp(-3 * c.dt / max(decay, 1e-6))
+            level[0] = max([level[0], *self.presses(c)])
+            return level[0]
+        return Signal(step)
+
+    def toggle(self, start=False):
+        """Flip between 0 and 1 on each press."""
+        return Signal(lambda c: c.controls.remember(
+            ("toggle", self.name), c, float(start),
+            lambda v: (v + len(self.presses(c))) % 2))
+
+
+_KEYS = {"arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down",
+         " ": "space", "escape": "esc"}
+
+
+def key_name(name) -> str:
+    name = str(name).lower()
+    return _KEYS.get(name, name)
+
+
+def key(name) -> Trigger:
+    """A keyboard key: "q", "1", "space", "left", "enter"..."""
+    if not isinstance(name, (str, int)) or name == "":
+        raise TypeError(f"key() needs a key name, got {name!r}")
+    source = ("key", key_name(name))
+    return Trigger(f"key:{source[1]}", lambda s: s == source)
+
+
+def note(number, channel=None) -> Trigger:
+    """A MIDI note or pad, 0-127. Find numbers with `liveviz midi`."""
+    _check_midi(number, channel)
+    return Trigger(f"note:{channel}:{number}",
+                   lambda s: s[0] == "note" and s[2] == number and channel in (None, s[1]))
+
+
+def to_trigger(x) -> Trigger:
+    if isinstance(x, Trigger):
+        return x
+    if isinstance(x, (str, int)):
+        return key(x)
+    raise TypeError(f"expected a key or note, got {type(x).__name__}")
+
+
+def cc(number, start=0.0, channel=None, smooth=0.05) -> Signal:
+    """A MIDI knob or fader, 0..1. Sits at `start` until it is first moved."""
+    _check_midi(number, channel)
+    return Signal(lambda c: c.controls.cc.get((channel, number), start)).smooth(smooth)
+
+
+def _check_midi(number, channel):
+    if not isinstance(number, int) or not 0 <= number <= 127:
+        raise ValueError(f"MIDI numbers go from 0 to 127, not {number!r}")
+    if channel is not None and channel not in range(1, 17):
+        raise ValueError(f"MIDI channels go from 1 to 16, not {channel!r}")
+
+
+def counter(up, down=None, start=0) -> Signal:
+    """Count presses: counter("right", "left") steps through slides."""
+    up, down = to_trigger(up), to_trigger(down) if down is not None else None
+    name = ("counter", up.name, None if down is None else down.name)
+    return Signal(lambda c: c.controls.remember(
+        name, c, start,
+        lambda v: v + len(up.presses(c)) - (0 if down is None else len(down.presses(c)))))
+
+
+def radio(*triggers, off=False) -> Signal:
+    """Which one was pressed last: 1 for the first, 2 for the second, and so on.
+
+    Starts at 1. With off=True it starts at 0, and pressing the active one again
+    goes back to 0.
+    """
+    triggers = [to_trigger(x) for x in triggers]
+
+    def step(value, c):
+        for source, _ in c.controls.events:
+            for i, x in enumerate(triggers, 1):
+                if x.matches(source):
+                    value = 0 if off and value == i else i
+                    break
+        return value
+    name = ("radio", off, *(x.name for x in triggers))
+    return Signal(lambda c: c.controls.remember(name, c, 0 if off else 1, lambda v: step(v, c)))
+
+
+class Tempo:
+    """A beat clock you can tap in time with the music. Made by tempo()."""
+
+    def __init__(self, bpm, tap):
+        if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or bpm <= 0:
+            raise ValueError("bpm must be a number above 0")
+        name = ("tempo", bpm, None if tap is None else tap.name)
+
+        def step(state, c):
+            beats, rate, taps = state
+            beats += c.dt * rate / 60
+            if tap is not None and tap.presses(c):
+                if taps and c.time - taps[-1] > 2:
+                    taps = []  # a pause means a new count-in
+                taps = [*taps[-7:], c.time]
+                if len(taps) > 1 and taps[-1] > taps[0]:
+                    rate = 60 * (len(taps) - 1) / (taps[-1] - taps[0])
+                beats = float(round(beats))  # the tap is on the beat
+            return beats, rate, taps
+
+        def part(f):
+            return Signal(lambda c: f(*c.controls.remember(
+                name, c, (0.0, float(bpm), []), lambda s: step(s, c))[:2]))
+        self.beats = part(lambda beats, rate: beats)  # beats so far
+        self.bpm = part(lambda beats, rate: rate)
+        self.phase = part(lambda beats, rate: beats % 1)  # 0..1 over each beat
+        self.bar = part(lambda beats, rate: beats / 4 % 1)  # 0..1 over four beats
+        self.pulse = part(lambda beats, rate: (1 - beats % 1) ** 2)  # 1 on the beat, then falls
+
+
+def tempo(bpm=120, tap=None) -> Tempo:
+    """A beat clock: tempo(128, tap="space").pulse"""
+    return Tempo(bpm, to_trigger(tap) if tap is not None else None)
+
+
+class MidiInput:
+    """Listens to every connected MIDI device, including ones plugged in later."""
+
+    def __init__(self, controls: Controls, echo=False):
+        self.controls = controls
+        self.echo = echo
+        self.ports: dict = {}
+        self.checked = -math.inf
+        self.failed: set[str] = set()
+
+    def poll(self):
+        """Connect new devices and drop missing ones. Cheap enough to call every frame."""
+        now = time.monotonic()
+        if now - self.checked < 1:
+            return
+        self.checked = now
+        import mido
+        try:
+            names = set(mido.get_input_names())
+        except Exception as e:
+            self._fail("MIDI", e)
+            return
+        for name in self.ports.keys() - names:
+            self.ports.pop(name).close()
+            # Its note-offs will never arrive, so don't leave pads stuck down.
+            self.controls.queue.extend((s, 0.0) for s in list(self.controls.held)
+                                       if s[0] == "note")
+            print(f"liveviz: MIDI disconnected: {name}")
+        for name in names - self.ports.keys():
+            try:
+                self.ports[name] = mido.open_input(name, callback=self.receive)
+                self.failed.discard(name)
+                print(f"liveviz: MIDI connected: {name}")
+            except Exception as e:
+                self._fail(name, e)
+
+    def _fail(self, name, error):
+        if name not in self.failed:
+            self.failed.add(name)
+            print(f"liveviz: can't open {name}: {error}", file=sys.stderr)
+
+    def receive(self, m):
+        if m.type in ("note_on", "note_off"):
+            source = ("note", m.channel + 1, m.note)
+            velocity = m.velocity / 127 if m.type == "note_on" else 0.0
+            self.controls.press(source, velocity)  # note_on at velocity 0 means off
+            if self.echo and velocity:
+                print(f"note({m.note})   channel {m.channel + 1}   velocity {velocity:.2f}")
+        elif m.type == "control_change":
+            self.controls.knob(m.channel + 1, m.control, m.value / 127)
+            if self.echo:
+                print(f"cc({m.control})   channel {m.channel + 1}   value {m.value / 127:.2f}")
+
+    def close(self):
+        for port in self.ports.values():
+            port.close()
+        self.ports = {}

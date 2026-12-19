@@ -9,6 +9,7 @@ import wgpu
 
 from .audio import AudioLevels
 from .compiler import PARAM_OFFSET, UNIFORM_VEC4S, Graph, compile_graph
+from .controls import Controls
 from .signals import Signal
 
 FORMAT = "rgba16float"
@@ -35,6 +36,7 @@ class Frame:
     frame: int = 0
     mouse: tuple = (0.0, 0.0, 0.0)
     audio: AudioLevels = field(default_factory=AudioLevels)
+    controls: Controls = field(default_factory=Controls)
 
 
 class Program:

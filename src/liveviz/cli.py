@@ -15,6 +15,24 @@ def _size(text):
         raise argparse.ArgumentTypeError(f"{text!r} should look like 1280x720") from None
 
 
+def _watch_midi():
+    import time
+
+    from .controls import Controls, MidiInput
+    controls = Controls()
+    midi = MidiInput(controls, echo=True)
+    print("Hit a pad or turn a knob. Ctrl+C to stop.")
+    try:
+        while True:
+            midi.poll()
+            controls.begin_frame()
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        midi.close()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="liveviz", description="Live visuals as Python code.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -37,11 +55,15 @@ def main(argv=None):
     ren.add_argument("--audio", type=Path, help="song to react to and include")
 
     sub.add_parser("devices", help="list audio devices")
+    sub.add_parser("midi", help="print MIDI messages, to find note and knob numbers")
     args = parser.parse_args(argv)
 
     if args.command == "devices":
         import sounddevice
         print(sounddevice.query_devices())
+        return
+    if args.command == "midi":
+        _watch_midi()
         return
     if not args.sketch.is_file():
         sys.exit(f"liveviz: no such sketch: {args.sketch}")
