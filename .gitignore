@@ -3,3 +3,9 @@ __pycache__/
 .pytest_cache/
 *.mp4
 /screenshot-*.png
+
+# Personal
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+/sets/

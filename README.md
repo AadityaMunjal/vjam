@@ -53,8 +53,8 @@ show = show.screens(counter("0", reset="shift+0", start=1, high=8))
 show = show.film(key("9").toggle()).dots(key("8").toggle())
 ```
 
-`examples/show.py` is a small set to start from. `sets/td_test.py` is a full one, with its
-bigger pieces in files of their own. Saving any of them updates the show.
+`examples/show.py` is a small set to start from. A bigger one can be split into files that the
+sketch imports; saving any of them updates the show.
 
 ### Presenter view
 
