@@ -143,12 +143,14 @@ class Live:
 
 
 def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
-             display=None):
+             display=None, presenter=False):
     import glfw
+    import wgpu
     from rendercanvas.glfw import RenderCanvas, loop
 
     from .audio import AudioLevels, LiveInput
     from .controls import MidiInput, key_name
+    from .presenter import Presenter, Status
 
     engine = Engine()
     live = Live(path, engine)
@@ -165,14 +167,21 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
     context.configure(device=engine.device, format=fmt)
 
     state = dict(audio=None, mouse=(0.0, 0.0, 0.0), frame=0, last=time.perf_counter(),
-                 time=0.0, polled=0.0, windowed=None, save=False, error=None)
+                 time=0.0, polled=0.0, windowed=None, save=False, fps=60.0,
+                 levels=None, desk=None)
 
     def draw():
+        try:
+            target, hidden = context.get_current_texture().create_view(), None
+        except wgpu.DrawCancelled as e:
+            # The window is covered, perhaps by the presenter. Keep playing regardless.
+            target, hidden = None, e
         now = time.perf_counter()
         dt = min(now - state["last"], 0.1)  # don't leap ahead after a stall
         state["last"] = now
         state["time"] += dt
         state["frame"] += 1
+        engine.previewing = bool(state["desk"]) and not state["desk"].get_closed()
         if now - state["polled"] > 0.1:
             state["polled"] = now
             live.poll()
@@ -181,10 +190,12 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         if engine.program.graph.needs_audio and state["audio"] is None:
             state["audio"] = LiveInput(device)
         levels = state["audio"].update(dt) if state["audio"] else AudioLevels()
+        state["levels"] = levels if engine.program.graph.needs_audio else None
+        state["fps"] += (1 / max(dt, 1e-3) - state["fps"]) * 0.05
         w, h = canvas.get_physical_size()
         engine.resize(w * scale, h * scale)
         frame = Frame(state["time"], dt, state["frame"], state["mouse"], levels, controls)
-        engine.draw(frame, context.get_current_texture().create_view(), fmt)
+        engine.draw(frame, target, fmt)
         if state["save"]:
             state["save"] = False
             name = f"screenshot-{time.strftime('%Y%m%d-%H%M%S')}.png"
@@ -192,7 +203,49 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             print(f"liveviz: saved {name}")
         if seconds is not None and state["time"] >= seconds:
             print(f"liveviz: drew {state['frame']} frames in {state['time']:.1f} s")
-            canvas.close()
+            close()
+        if hidden:
+            raise hidden  # tells the window there's nothing to put on screen
+
+    def close():
+        if state["desk"]:
+            state["desk"].close()
+        canvas.close()
+
+    def toggle_presenter():
+        if state["desk"] and not state["desk"].get_closed():
+            state["desk"].close()
+            state["desk"] = None
+            return
+        # Never waits for the screen, so it can't slow the show down.
+        desk = RenderCanvas(size=(1280, 800), title="liveviz presenter", vsync=False,
+                            update_mode="continuous", max_fps=30)
+        desk_context = desk.get_context("wgpu")
+        desk_context.configure(device=engine.device, format=fmt)
+        view = Presenter(engine, controls, fmt)
+        state["desk"] = desk
+
+        def draw_desk():
+            if canvas.get_closed():  # the show is over
+                desk.close()
+                return
+            if not state["frame"]:
+                return
+            target = desk_context.get_current_texture().create_view()  # raises if covered
+            typing = any(glfw.get_window_attrib(c._window, glfw.FOCUSED)
+                         for c in (canvas, desk) if not c.get_closed())
+            status = Status(Path(path).name, state["time"], state["fps"], live.error, live.sheet,
+                            state["levels"], state["audio"].name if state["audio"] else "",
+                            sorted(midi.ports), midi.last, typing)
+            try:
+                view.draw(status, target, *desk.get_logical_size(), desk.get_pixel_ratio())
+            except Exception as e:  # the show matters more than this window
+                engine.program.warn(f"presenter: {type(e).__name__}: {e}")
+
+        desk.add_event_handler(key, "key_down", "key_up")
+        desk.add_event_handler(lambda e: view.pointer(e["event_type"], e["x"], e["y"]),
+                               "pointer_down", "pointer_move", "pointer_up")
+        desk.request_draw(draw_desk)
 
     def toggle_fullscreen():
         window = canvas._window
@@ -231,8 +284,10 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
                 toggle_fullscreen()
             elif name == "s":
                 state["save"] = True
+            elif name == "p":
+                toggle_presenter()
             elif name == "q":
-                canvas.close()
+                close()
         elif "Shift" in e["modifiers"] and name != "shift":
             controls.press(("key", f"shift+{name}"))
         else:
@@ -245,10 +300,12 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
                  for i, m in enumerate(glfw.get_monitors(), 1)]
         raise SystemExit(f"liveviz: no display {display}. Connected: {', '.join(names)}")
     canvas.request_draw(draw)
+    if presenter or (display or 1) > 1:
+        toggle_presenter()
     if fullscreen or display:
         toggle_fullscreen()
     print("liveviz: edit and save to update. "
-          "Cmd or ctrl with: F fullscreen, S screenshot, Q quit")
+          "Cmd or ctrl with: P presenter view, F fullscreen, S screenshot, Q quit")
     try:
         loop.run()
     finally:

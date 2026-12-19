@@ -91,6 +91,7 @@ class LiveInput:
     def __init__(self, device=None):
         self.ring = np.zeros(WINDOW, np.float32)
         self.stream = None
+        self.name = ""  # empty if nothing could be opened
         self.analyzer = Analyzer(44100)
         try:
             import sounddevice as sd
@@ -101,6 +102,7 @@ class LiveInput:
                 device=device, channels=min(2, info["max_input_channels"]),
                 samplerate=rate, blocksize=256, callback=self._callback)
             self.stream.start()
+            self.name = info["name"]
             print(f"liveviz: listening to {info['name']}")
         except Exception as e:
             print(f"liveviz: no audio input ({e}); audio signals will stay at 0", file=sys.stderr)

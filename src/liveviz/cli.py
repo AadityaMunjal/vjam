@@ -46,6 +46,9 @@ def main(argv=None):
     run.add_argument("--fullscreen", action="store_true")
     run.add_argument("--display", type=int, metavar="N",
                      help="go fullscreen on display N, such as a projector (1 is the main one)")
+    run.add_argument("--presenter", action="store_true",
+                     help="also open a window with your scenes and controls (cmd+P); "
+                          "comes with --display 2 and up")
     run.add_argument("--seconds", type=float, help="close after this long")
 
     ren = sub.add_parser("render", help="save a sketch as a video or .png")
@@ -74,7 +77,7 @@ def main(argv=None):
     if args.command == "run":
         device = int(args.device) if args.device and args.device.isdigit() else args.device
         runner.run_live(args.sketch, args.size, args.scale, device, args.fullscreen, args.seconds,
-                        args.display)
+                        args.display, args.presenter)
     else:
         runner.render(args.sketch, args.output, args.seconds, args.size, args.fps, args.audio)
         print(f"liveviz: wrote {args.output}")

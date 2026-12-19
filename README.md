@@ -20,7 +20,7 @@ Python only describes the picture. It is compiled to shaders that run on the GPU
 If a save has a mistake in it, the error is printed and the last working version keeps playing.
 
 Shortcuts use cmd or ctrl, so every plain key is free to play: `cmd+F` fullscreen,
-`cmd+S` screenshot, `cmd+Q` quit.
+`cmd+P` presenter view, `cmd+S` screenshot, `cmd+Q` quit.
 
 ## Playing live
 
@@ -55,6 +55,25 @@ show = show.film(key("9").toggle()).dots(key("8").toggle())
 
 `examples/show.py` is a small set to start from. `sets/td_test.py` is a full one, with its
 bigger pieces in files of their own. Saving any of them updates the show.
+
+### Presenter view
+
+Press `cmd+P`, or start with `--presenter`. It opens by itself with `--display 2`, so the show is
+on the projector and this is on your laptop. It has the live picture, every scene, every key, pad
+and knob with its current state, MIDI devices and the last message, sound levels and tempo.
+
+You can play from it: the keyboard works in either window, and you can click scenes and controls
+or drag knobs. If a save has a mistake, it says what and where.
+
+Names come from your code. To choose your own:
+
+```python
+key("j", "pink flash").hit()
+cc(21, title="cell size")
+scenes({"1": video("a.mp4").label("star loop")})
+```
+
+### Controls
 
 | | |
 |---|---|
