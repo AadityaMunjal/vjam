@@ -220,3 +220,48 @@ def test_live_text_is_prompt():
     assert step(1) == "PAGE 1"
     assert step(3) == "PAGE 4"
     player.close()
+
+
+LOOKS = {"screens": lambda n, x: n.screens(1 + 2 * x), "film": lambda n, x: n.film(x),
+         "dots": lambda n, x: n.dots(x), "vhs": lambda n, x: n.vhs(x)}
+
+
+@pytest.mark.parametrize("name", LOOKS)
+def test_looks_do_nothing_at_zero(name):
+    """So a show can keep them all in the chain and switch them with keys."""
+    plain, look = Show(lv.osc(offset=0.2)), Show(LOOKS[name](lv.osc(offset=0.2), lv.key("8")))
+    plain.frame(), look.frame()
+    assert (plain.image == look.image).all()
+    plain.frame(), look.frame("8")
+    assert (plain.image != look.image).any() and look.image[..., :3].max() > 0
+
+
+def test_film_is_grey_and_screens_repeat():
+    film = Show(lv.osc(offset=0.2).film())
+    film.frame()
+    assert np.ptp(film.image[..., :3], axis=2).max() < 10
+    wall = Show(red.screens(3, gap=0.1, crt=0))
+    wall.frame()
+    assert wall.image[10, 10, :3].tolist() == RED and wall.image[21, 21, :3].tolist() == [0] * 3
+
+
+def test_feedback_without_blending():
+    show = Show(lv.feedback(red, lambda last: last + lv.solid(0, 0.25, 0), blend="none"))
+    show.frame()
+    assert show.frame() == pytest.approx([0, 128, 0], abs=1)
+
+
+def test_editing_an_imported_file_reloads(tmp_path):
+    from liveviz.runner import Live
+    (tmp_path / "my_colours.py").write_text("from liveviz import solid\nmain = solid(1, 0, 0)")
+    (tmp_path / "s.py").write_text("from liveviz import *\nimport my_colours\nout(my_colours.main)")
+    engine = Engine()
+    engine.resize(8, 8)
+    live = Live(tmp_path / "s.py", engine)
+    assert live.load()
+    (tmp_path / "my_colours.py").write_text("from liveviz import solid\nmain = solid(0, 1, 0)")
+    live.poll()
+    assert engine.read(Frame(frame=1))[4, 4, :3].tolist() == GREEN
+    program = engine.program
+    live.poll()
+    assert engine.program is program  # nothing changed, nothing reloaded

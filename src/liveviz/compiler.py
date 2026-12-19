@@ -25,6 +25,20 @@ fn audio_wave(x: f32) -> f32 {{
     return mix(a, b, clamp(x - f32(i), 0.0, 1.0));
 }}
 fn to_uv(p: vec2f) -> vec2f {{ return vec2f(p.x * U[0].y / U[0].x, -p.y) * 0.5 + 0.5; }}
+fn frame_uv(p: vec2f) -> vec2f {{ return vec2f(p.x * U[0].y / U[0].x, p.y) * 0.5 + 0.5; }}
+fn from_uv(uv: vec2f) -> vec2f {{ return (uv * 2.0 - 1.0) * vec2f(U[0].x / U[0].y, 1.0); }}
+fn to_yiq(c: vec3f) -> vec3f {{
+    return vec3f(dot(c, vec3f(0.299, 0.587, 0.114)), dot(c, vec3f(0.596, -0.274, -0.322)),
+                 dot(c, vec3f(0.211, -0.523, 0.312)));
+}}
+fn from_yiq(c: vec3f) -> vec3f {{
+    return vec3f(c.x + 0.956 * c.y + 0.621 * c.z, c.x - 0.272 * c.y - 0.647 * c.z,
+                 c.x - 1.106 * c.y + 1.703 * c.z);
+}}
+fn bayer2(a: vec2f) -> f32 {{ return fract(a.x * 0.5 + a.y * a.y * 0.75); }}
+fn bayer(cell: vec2f) -> f32 {{ // 4x4 ordered dither threshold, 0..15/16
+    return bayer2(floor(cell * 0.5) % 2.0) * 0.25 + bayer2(cell % 2.0);
+}}
 fn rot(p: vec2f, a: f32) -> vec2f {{
     let c = cos(a); let s = sin(a); return vec2f(p.x * c - p.y * s, p.x * s + p.y * c);
 }}

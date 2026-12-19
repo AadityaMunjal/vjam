@@ -3,12 +3,14 @@
 Each node becomes a WGSL function `fn(p: vec2f) -> vec4f`, where p is centred on the
 screen, y points up and spans -1..1, and x spans -aspect..aspect. In a node's WGSL body,
 A(...) and B(...) sample its first and second inputs, and parameters are plain variables.
+T is (width, height, seconds, frame number). The helper functions are at the top of compiler.py.
 """
 from __future__ import annotations
 
 import math
 import re
 
+from . import looks
 from .signals import Signal, t
 
 Number = "float | Signal | Node"
@@ -220,9 +222,30 @@ class Node:
     def feedback(self, fn=None, **kw):
         return feedback(self, fn, **kw)
 
-    def shader(self, body, **params):
-        """Custom WGSL effect. A(p) samples this node."""
-        return self._op(body, **params)
+    def shader(self, body, *other, **params):
+        """Custom WGSL effect. A(p) samples this node, and B(p) a second one if given."""
+        if len(other) > 1:
+            raise TypeError("shader() takes at most one other node")
+        return self._op(body, *other, **params)
+
+    # ---- looks for the whole picture. At 0 they change nothing, so leave them in the chain ----
+    def screens(self, grid=3, gap=0.06, crt=1.0):
+        """A wall of `grid` x `grid` old TVs. 1 is the plain picture."""
+        return self.buffer()._op(looks.SCREENS, grid=grid, gap=gap, crt=crt)
+
+    def film(self, amount=1.0, contrast=0.5, grain=0.5, scratches=0.5):
+        """Scratchy black and white film."""
+        return self.buffer()._op(looks.FILM, amount=amount, contrast=contrast, grain=grain,
+                                 scratches=scratches)
+
+    def dots(self, amount=1.0, size=3):
+        """Coloured dots, like a cheap print."""
+        return self._op(looks.DOTS, amount=amount, size=size)
+
+    def vhs(self, amount=1.0, kick=0.0):
+        """A worn tape on an old TV. `kick` adds tracking errors: try audio.bass."""
+        src = self.buffer()
+        return Feedback(lambda last: src._op(looks.VHS, last, amount=amount, kick=kick))
 
 
 class Buffer(Node):
@@ -266,8 +289,10 @@ def feedback(src, fn=None, *, zoom=1.0, rotate=0.0, x=0.0, y=0.0, hue=0.0, fade=
 
     Use the keywords for common trails, or pass a function that transforms the
     previous frame: feedback(src, lambda prev: prev.zoom(1.02).displace(noise()) * 0.97)
+
+    blend="none" shows just what the function returns, leaving it to add `src` itself.
     """
-    modes = ("lighten", "add", "screen", "diff", "over")
+    modes = ("lighten", "add", "screen", "diff", "over", "none")
     if blend not in modes:
         raise ValueError(f"unknown blend {blend!r}; choose from {', '.join(modes)}")
 
@@ -281,6 +306,8 @@ def feedback(src, fn=None, *, zoom=1.0, rotate=0.0, x=0.0, y=0.0, hue=0.0, fade=
             if isinstance(hue, (Signal, Node)) or hue != 0:
                 old = old.hue(hue)
             old = old * fade
+        if blend == "none":
+            return old
         if blend == "add":
             return src + old
         return getattr(src, blend)(old)

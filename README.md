@@ -37,19 +37,30 @@ stage = scenes({
 out((stage + flash).glitch(key("q")))
 ```
 
-`examples/show.py` is a small set to start from.
+Effects over everything go at the end. They do nothing at 0, so keep them all in the chain
+and switch them with keys:
+
+```python
+show = show.screens(counter("0", reset="shift+0", start=1, high=8))
+show = show.film(key("9").toggle()).dots(key("8").toggle())
+```
+
+`examples/show.py` is a small set to start from. `sets/td_test.py` is a full one, with its
+bigger pieces in files of their own. Saving any of them updates the show.
 
 | | |
 |---|---|
 | `key("q")`, `note(36)` | 1 (or the velocity) while held; join with <code>&#124;</code> |
 | `.hit(decay)` | jumps up when pressed, then fades |
 | `.toggle()` | on/off |
+| `.rise(seconds)` | builds up while held |
 | `cc(21, start=0.5)` | knob or fader, 0 to 1 |
-| `counter("right", "left")` | counts up and down, for stepping through pages |
+| `counter("right", "left")` | counts up and down; takes `reset`, `low` and `high` |
 | `radio("a", "s", off=True)` | which was pressed last: 1, 2... or 0 for off |
 | `tempo(120, tap="space")` | `.pulse` `.phase` `.bar` `.beats` `.bpm` |
 | `rand(lo, hi, rate)` | jumps to a new random value |
 
+- Shift makes a different key: `key("shift+0")`.
 - Only the scene on screen is drawn, so a set can have as many as you like.
 - Saving keeps your scene, toggles, knobs, tempo and video position.
 - Run `liveviz midi` and hit things to find their numbers. Controllers can be plugged in or
@@ -68,6 +79,7 @@ Angles, rotation speeds and hues are in turns, so `0.25` is a quarter turn.
 | Position | `.zoom` `.rotate` `.move` `.scroll` `.tile` `.mirror` `.kaleido` `.pixelate` `.swirl` `.displace` `.rgb_shift` `.glitch` |
 | Colour | `.hue` `.saturate` `.brightness` `.contrast` `.gamma` `.invert` `.threshold` `.posterize` `.tint` `.palette` |
 | Combine | `+ - * /` `.mix` `.lighten` `.darken` `.diff` `.screen` `.mask` `.over` |
+| Whole picture | `.screens` (wall of TVs) `.film` `.dots` `.vhs` |
 | Effects | `.blur` `.bloom` `.feedback` `.buffer` `.shader` |
 
 Most parameters accept a number, a signal, or another node (its brightness is used at each

@@ -57,6 +57,18 @@ def test_counter():
     assert [n.eval(p.frame(*k)) for k in (["right"], ["right", "right"], ["left"])] == [1, 3, 2]
 
 
+def test_counter_limits_and_reset():
+    p, n = Player(), counter("0", reset="shift+0", start=1, high=3)
+    assert [n.eval(p.frame(k)) for k in ("0", "0", "0", "0", "shift+0")] == [2, 3, 3, 3, 1]
+
+
+def test_rise_builds_while_held():
+    p, r = Player(dt=0.5), key("7").rise(2, start=0.6)
+    assert [r.eval(p.frame("7"))] + [r.eval(p.frame()) for _ in range(4)] == \
+        pytest.approx([0.7, 0.8, 0.9, 1, 1])
+    assert r.eval(p.frame(release="7")) == 0
+
+
 def test_radio():
     p, n = Player(), radio("a", "s", off=True)
     assert [n.eval(p.frame(*k)) for k in ("", "a", "s", "s", "x")] == [0, 1, 2, 0, 0]

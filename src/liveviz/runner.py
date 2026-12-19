@@ -58,36 +58,58 @@ def load_sketch(path) -> Node:
         _collecting = None
 
 
+def _helpers() -> dict[str, str]:
+    """Modules the sketch imported from its own folder: name -> file."""
+    found = {}
+    for name, module in list(sys.modules.items()):
+        file = getattr(module, "__file__", None)
+        if (file and name != "__main__" and name.split(".")[0] != "liveviz"
+                and "site-packages" not in file and Path(file).is_relative_to(_folder)):
+            found[name] = file
+    return found
+
+
 class Live:
-    """Reloads a sketch whenever its file changes, keeping the last version that worked."""
+    """Reloads a sketch whenever it or a file it imports changes.
+
+    If the new version is broken, the last one that worked keeps playing.
+    """
 
     def __init__(self, path, engine):
-        self.path = Path(path)
+        self.path = Path(path).resolve()
         self.engine = engine
-        self.stamp = self._stat()
+        self.seen = {self.path: self._stat(self.path)}
 
-    def _stat(self):
+    @staticmethod
+    def _stat(file):
         try:
-            s = os.stat(self.path)
+            s = os.stat(file)
             return s.st_mtime_ns, s.st_size
         except OSError:  # some editors briefly remove the file while saving
             return None
 
     def load(self) -> bool:
         start = time.perf_counter()
+        for name in _helpers():
+            del sys.modules[name]  # so edits to them are picked up too
+        sys.dont_write_bytecode = True  # cached bytecode can miss two quick saves
         try:
             self.engine.load(load_sketch(self.path))
         except (Exception, SystemExit):
             traceback.print_exc()
             return False
+        finally:
+            for file in map(Path, _helpers().values()):
+                self.seen.setdefault(file, self._stat(file))
         print(f"liveviz: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
         return True
 
     def poll(self):
-        stamp = self._stat()
-        if stamp is None or stamp == self.stamp:
+        # Noted before loading, so a save that lands during a load isn't missed.
+        now = {file: self._stat(file) for file in self.seen}
+        if now == self.seen or now[self.path] is None:
             return
-        self.stamp = stamp
+        self.seen = now
         if not self.load():
             print("liveviz: still showing the last working version", file=sys.stderr)
 
@@ -172,7 +194,9 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
     def key(e):
         name = key_name(e["key"])
         if e["event_type"] == "key_up":
+            # Shift may have been let go first, so release both.
             controls.release(("key", name))
+            controls.release(("key", f"shift+{name}"))
         elif {"Meta", "Control"} & set(e["modifiers"]):
             # Shortcuts need cmd or ctrl, which leaves every plain key free to play.
             if name == "f":
@@ -181,6 +205,8 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
                 state["save"] = True
             elif name == "q":
                 canvas.close()
+        elif "Shift" in e["modifiers"] and name != "shift":
+            controls.press(("key", f"shift+{name}"))
         else:
             controls.press(("key", name))
 

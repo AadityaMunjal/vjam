@@ -87,6 +87,18 @@ class Trigger(Signal):
             return level[0]
         return Signal(step)
 
+    def rise(self, seconds=1.0, start=0.0):
+        """Climb from `start` to 1 while held, for effects that build. 0 when let go."""
+        level = [0.0]
+
+        def step(c):
+            if self.eval(c) <= 0:
+                level[0] = 0.0
+            else:
+                level[0] = min(max(level[0], start) + c.dt * (1 - start) / max(seconds, 1e-6), 1)
+            return level[0]
+        return Signal(step)
+
     def toggle(self, start=False):
         """Flip between 0 and 1 on each press."""
         return Signal(lambda c: c.controls.remember(
@@ -104,7 +116,10 @@ def key_name(name) -> str:
 
 
 def key(name) -> Trigger:
-    """A keyboard key: "q", "1", "space", "left", "enter"..."""
+    """A keyboard key: "q", "1", "space", "left", "enter", "shift+q"...
+
+    Shift makes it a different key: "q" ignores shift+Q.
+    """
     if not isinstance(name, (str, int)) or name == "":
         raise TypeError(f"key() needs a key name, got {name!r}")
     source = ("key", key_name(name))
@@ -139,13 +154,27 @@ def _check_midi(number, channel):
         raise ValueError(f"MIDI channels go from 1 to 16, not {channel!r}")
 
 
-def counter(up, down=None, start=0) -> Signal:
-    """Count presses: counter("right", "left") steps through slides."""
-    up, down = to_trigger(up), to_trigger(down) if down is not None else None
-    name = ("counter", up.name, None if down is None else down.name)
-    return Signal(lambda c: c.controls.remember(
-        name, c, start,
-        lambda v: v + len(up.presses(c)) - (0 if down is None else len(down.presses(c)))))
+def counter(up, down=None, start=0, reset=None, low=None, high=None) -> Signal:
+    """Count presses: counter("right", "left") steps through slides.
+
+    `reset` goes back to `start`. `low` and `high` are where it stops, if given.
+    """
+    up = to_trigger(up)
+    down, reset = (None if x is None else to_trigger(x) for x in (down, reset))
+
+    def step(value, c):
+        for source, _ in c.controls.events:
+            if up.matches(source):
+                value += 1
+            elif down is not None and down.matches(source):
+                value -= 1
+            elif reset is not None and reset.matches(source):
+                value = start
+            value = value if high is None else min(value, high)
+            value = value if low is None else max(value, low)
+        return value
+    name = ("counter", *(None if x is None else x.name for x in (up, down, reset)))
+    return Signal(lambda c: c.controls.remember(name, c, start, lambda v: step(v, c)))
 
 
 def radio(*triggers, off=False) -> Signal:
