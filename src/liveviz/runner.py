@@ -10,10 +10,19 @@ import traceback
 import zlib
 from pathlib import Path
 
+from .controls import Controls
 from .engine import Engine, Frame
 from .nodes import Node
 
 _collecting: list | None = None  # set while a sketch is being loaded
+_folder = Path()
+
+
+def sketch_folder() -> Path:
+    """Where relative media paths start from."""
+    if _collecting is None and getattr(sys.modules.get("__main__"), "__file__", None):
+        return Path(sys.modules["__main__"].__file__).resolve().parent
+    return _folder
 
 
 def out(node):
@@ -33,13 +42,13 @@ def out(node):
 
 def load_sketch(path) -> Node:
     """Execute a sketch file and return the node it passed to out()."""
-    global _collecting
+    global _collecting, _folder
     path = Path(path).resolve()
     code = compile(path.read_text(encoding="utf-8"), str(path), "exec")
     folder = str(path.parent)
     if folder not in sys.path:
         sys.path.insert(0, folder)
-    _collecting = []
+    _collecting, _folder = [], path.parent
     try:
         exec(code, {"__name__": "__main__", "__file__": str(path)})
         if not _collecting:
@@ -83,17 +92,21 @@ class Live:
             print("liveviz: still showing the last working version", file=sys.stderr)
 
 
-def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None):
+def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
+             display=None):
     import glfw
     from rendercanvas.glfw import RenderCanvas, loop
 
     from .audio import AudioLevels, LiveInput
+    from .controls import MidiInput, key_name
 
     engine = Engine()
     live = Live(path, engine)
     if not live.load():
         raise SystemExit(1)
 
+    controls = Controls()
+    midi = MidiInput(controls)
     canvas = RenderCanvas(size=size, title=f"liveviz: {Path(path).name}",
                           update_mode="continuous", max_fps=60)
     context = canvas.get_context("wgpu")
@@ -113,12 +126,14 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         if now - state["polled"] > 0.1:
             state["polled"] = now
             live.poll()
+            midi.poll()
+        controls.begin_frame()
         if engine.program.graph.needs_audio and state["audio"] is None:
             state["audio"] = LiveInput(device)
         levels = state["audio"].update(dt) if state["audio"] else AudioLevels()
         w, h = canvas.get_physical_size()
         engine.resize(w * scale, h * scale)
-        frame = Frame(state["time"], dt, state["frame"], state["mouse"], levels)
+        frame = Frame(state["time"], dt, state["frame"], state["mouse"], levels, controls)
         if state["save"]:
             state["save"] = False
             name = f"screenshot-{time.strftime('%Y%m%d-%H%M%S')}.png"
@@ -134,13 +149,18 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         if state["windowed"]:
             x, y, w, h = state["windowed"]
             glfw.set_window_monitor(window, None, x, y, w, h, 0)
+            glfw.set_input_mode(window, glfw.CURSOR, glfw.CURSOR_NORMAL)
             state["windowed"] = None
         else:
+            monitors = glfw.get_monitors()
+            monitor = monitors[display - 1] if display else monitors[0]
             state["windowed"] = (*glfw.get_window_pos(window), *glfw.get_window_size(window))
-            monitor = glfw.get_primary_monitor()
             mode = glfw.get_video_mode(monitor)
+            # Stay up on the projector while you click around on the laptop.
+            glfw.set_window_attrib(window, glfw.AUTO_ICONIFY, False)
             glfw.set_window_monitor(window, monitor, 0, 0, mode.size.width, mode.size.height,
                                     mode.refresh_rate)
+            glfw.set_input_mode(window, glfw.CURSOR, glfw.CURSOR_HIDDEN)
 
     def pointer(e):
         w, h = canvas.get_logical_size()
@@ -150,22 +170,36 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         state["mouse"] = (e["x"] / max(w, 1) * 2 - 1, 1 - e["y"] / max(h, 1) * 2, down)
 
     def key(e):
-        if e["key"] == "Escape":
-            canvas.close()
-        elif e["key"] == "f":
-            toggle_fullscreen()
-        elif e["key"] == "s":
-            state["save"] = True
+        name = key_name(e["key"])
+        if e["event_type"] == "key_up":
+            controls.release(("key", name))
+        elif {"Meta", "Control"} & set(e["modifiers"]):
+            # Shortcuts need cmd or ctrl, which leaves every plain key free to play.
+            if name == "f":
+                toggle_fullscreen()
+            elif name == "s":
+                state["save"] = True
+            elif name == "q":
+                canvas.close()
+        else:
+            controls.press(("key", name))
 
     canvas.add_event_handler(pointer, "pointer_move", "pointer_down", "pointer_up")
-    canvas.add_event_handler(key, "key_down")
+    canvas.add_event_handler(key, "key_down", "key_up")
+    if display and not 1 <= display <= len(glfw.get_monitors()):
+        names = [f"{i}: {glfw.get_monitor_name(m).decode()}"
+                 for i, m in enumerate(glfw.get_monitors(), 1)]
+        raise SystemExit(f"liveviz: no display {display}. Connected: {', '.join(names)}")
     canvas.request_draw(draw)
-    if fullscreen:
+    if fullscreen or display:
         toggle_fullscreen()
-    print("liveviz: edit and save to update. Keys: f fullscreen, s screenshot, esc quit")
+    print("liveviz: edit and save to update. "
+          "Cmd or ctrl with: F fullscreen, S screenshot, Q quit")
     try:
         loop.run()
     finally:
+        midi.close()
+        engine.close()
         if state["audio"]:
             state["audio"].close()
 
@@ -177,9 +211,14 @@ def frames(path, size, fps, count, audio=None):
     engine = Engine()
     engine.resize(*size)
     engine.load(load_sketch(path))
-    for i in range(count):
-        levels = audio.at(i / fps, 1 / fps) if audio else AudioLevels()
-        yield engine.read(Frame(i / fps, 1 / fps, i, audio=levels))
+    controls = Controls()
+    try:
+        for i in range(count):
+            levels = audio.at(i / fps, 1 / fps) if audio else AudioLevels()
+            yield engine.read(Frame(i / fps, 1 / fps, i, audio=levels, controls=controls,
+                                    offline=True))
+    finally:
+        engine.close()
 
 
 def render(path, output, seconds=None, size=(1280, 720), fps=60, audio=None):
