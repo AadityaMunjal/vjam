@@ -3,10 +3,10 @@
 Live visuals as Python code. Chain nodes together, save the file, and the window updates
 without restarting.
 
-![A tunnel pulsing to tapped beats, flashing on key presses, then switching to coloured cells and stripes with words](docs/show.webp)
+![A tunnel pulsing to tapped beats, flashing on key presses, then switching to coloured cells and stripes with words](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/show.webp)
 
-*[`examples/show.py`](examples/show.py) played from the keyboard. The keys pressed are shown
-bottom left.*
+*[`examples/show.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/show.py)
+played from the keyboard. The keys pressed are shown bottom left.*
 
 ```python
 from vjam import *
@@ -16,10 +16,15 @@ trail = feedback(dots, zoom=1.015, hue=0.004, fade=0.98)
 out(trail.bloom(audio.bass))
 ```
 
+Save that as `sketch.py`, then:
+
 ```sh
-uv sync
-uv run vjam run examples/hello.py
+pip install vjam        # or: uv tool install vjam
+vjam run sketch.py
 ```
+
+To try the examples, clone this repo and run `uv run vjam run examples/hello.py`.
+It needs a GPU (Metal, Vulkan or DirectX), and has only been tested on macOS so far.
 
 Python only describes the picture. It is compiled to shaders that run on the GPU.
 If a save has a mistake in it, the error is printed and the last working version keeps playing.
@@ -27,9 +32,9 @@ If a save has a mistake in it, the error is printed and the last working version
 Shortcuts use cmd or ctrl, so every plain key is free to play: `cmd+F` fullscreen,
 `cmd+P` presenter view, `cmd+S` screenshot, `cmd+Q` quit.
 
-| [`hello.py`](examples/hello.py) | [`trails.py`](examples/trails.py) | [`custom_shader.py`](examples/custom_shader.py) |
+| [`hello.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hello.py) | [`trails.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/trails.py) | [`custom_shader.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/custom_shader.py) |
 |---|---|---|
-| ![Kaleidoscope of drifting sunset clouds](docs/hello.webp) | ![Five glowing dots leaving trails](docs/trails.webp) | ![Rippling plasma written in WGSL](docs/shader.webp) |
+| ![Kaleidoscope of drifting sunset clouds](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/hello.webp) | ![Five glowing dots leaving trails](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/trails.webp) | ![Rippling plasma written in WGSL](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/shader.webp) |
 
 ## Playing live
 
@@ -54,7 +59,7 @@ words = text(pages(LYRICS), index=counter("right", "left"))
 show = stage.overlay(words, over="a", inside="s")
 ```
 
-![Lyrics appearing over the visuals, then the visuals showing only inside the letters](docs/words.webp)
+![Lyrics appearing over the visuals, then the visuals showing only inside the letters](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/words.webp)
 
 Effects over everything go at the end. They do nothing at 0, so keep them all in the chain
 and switch them with keys:
@@ -64,9 +69,9 @@ show = show.screens(counter("0", reset="shift+0", start=1, high=8))
 show = show.film(key("9").toggle()).dots(key("8").toggle())
 ```
 
-![Old film switched on and off, then a wall of 4 and 9 TVs](docs/looks.webp)
+![Old film switched on and off, then a wall of 4 and 9 TVs](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/looks.webp)
 
-Both are in [`examples/words.py`](examples/words.py).
+Both are in [`examples/words.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/words.py).
 
 `examples/show.py` is a small set to start from. A bigger one can be split into files that the
 sketch imports; saving any of them updates the show.
@@ -158,8 +163,8 @@ install a loopback device such as BlackHole and pass it with `--device`
 ## Rendering
 
 ```sh
-uv run vjam render sketch.py out.mp4 --audio song.mp3   # needs ffmpeg
-uv run vjam render sketch.py still.png --seconds 3
+vjam render sketch.py out.mp4 --audio song.mp3   # needs ffmpeg
+vjam render sketch.py still.png --seconds 3
 ```
 
 If the live window is slow, `--scale 0.5` renders at half resolution, and
