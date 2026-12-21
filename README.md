@@ -1,5 +1,7 @@
 # vjam
 
+[![PyPI](https://img.shields.io/pypi/v/vjam)](https://pypi.org/project/vjam/)
+
 Live visuals as Python code. Chain nodes together, save the file, and the window updates
 without restarting.
 

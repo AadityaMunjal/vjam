@@ -1,0 +1,36 @@
+# Publishes to PyPI when a GitHub release is made. No token is stored anywhere: PyPI trusts
+# this workflow directly (trusted publishing), once it is added under the project's
+# Publishing settings on pypi.org.
+#
+# To release: bump the version (uv version --bump patch), commit and push, then
+#   gh release create v0.1.1 --generate-notes
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # lets PyPI confirm the upload comes from this workflow
+      contents: write  # attaches the files to the release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Check the tag matches the version
+        run: |
+          version="v$(uv version --short)"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Release is $GITHUB_REF_NAME but pyproject.toml says $version" >&2
+            exit 1
+          fi
+
+      - run: uv build
+      - run: uv publish --trusted-publishing always
+      - run: gh release upload "$GITHUB_REF_NAME" dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}
