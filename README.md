@@ -3,6 +3,11 @@
 Live visuals as Python code. Chain nodes together, save the file, and the window updates
 without restarting.
 
+![A tunnel pulsing to tapped beats, flashing on key presses, then switching to coloured cells and stripes with words](docs/show.webp)
+
+*[`examples/show.py`](examples/show.py) played from the keyboard. The keys pressed are shown
+bottom left.*
+
 ```python
 from vjam import *
 
@@ -21,6 +26,10 @@ If a save has a mistake in it, the error is printed and the last working version
 
 Shortcuts use cmd or ctrl, so every plain key is free to play: `cmd+F` fullscreen,
 `cmd+P` presenter view, `cmd+S` screenshot, `cmd+Q` quit.
+
+| [`hello.py`](examples/hello.py) | [`trails.py`](examples/trails.py) | [`custom_shader.py`](examples/custom_shader.py) |
+|---|---|---|
+| ![Kaleidoscope of drifting sunset clouds](docs/hello.webp) | ![Five glowing dots leaving trails](docs/trails.webp) | ![Rippling plasma written in WGSL](docs/shader.webp) |
 
 ## Playing live
 
@@ -45,6 +54,8 @@ words = text(pages(LYRICS), index=counter("right", "left"))
 show = stage.overlay(words, over="a", inside="s")
 ```
 
+![Lyrics appearing over the visuals, then the visuals showing only inside the letters](docs/words.webp)
+
 Effects over everything go at the end. They do nothing at 0, so keep them all in the chain
 and switch them with keys:
 
@@ -52,6 +63,10 @@ and switch them with keys:
 show = show.screens(counter("0", reset="shift+0", start=1, high=8))
 show = show.film(key("9").toggle()).dots(key("8").toggle())
 ```
+
+![Old film switched on and off, then a wall of 4 and 9 TVs](docs/looks.webp)
+
+Both are in [`examples/words.py`](examples/words.py).
 
 `examples/show.py` is a small set to start from. A bigger one can be split into files that the
 sketch imports; saving any of them updates the show.
@@ -149,6 +164,9 @@ uv run vjam render sketch.py still.png --seconds 3
 
 If the live window is slow, `--scale 0.5` renders at half resolution, and
 `.buffer(height=360)` does the same for one heavy node.
+
+The animations in this README come from `uv run python docs/record.py`, which plays the
+examples with key presses at set times.
 
 ## Tests
 
