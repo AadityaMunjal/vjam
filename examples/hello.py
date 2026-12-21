@@ -1,6 +1,6 @@
-from liveviz import *
+from vjam import *
 
-# Run with:  uv run liveviz run examples/hello.py
+# Run with:  uv run vjam run examples/hello.py
 # Then change a number and save.
 
 clouds = noise(scale=2, speed=0.15)

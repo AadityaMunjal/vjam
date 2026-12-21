@@ -1,4 +1,4 @@
-from liveviz import *
+from vjam import *
 
 # Reacts to your microphone. Play some music near it.
 

@@ -2,9 +2,9 @@ import time
 
 import pytest
 
-from liveviz import cc, counter, key, note, radio, tempo
-from liveviz.controls import Controls, MidiInput
-from liveviz.engine import Frame
+from vjam import cc, counter, key, note, radio, tempo
+from vjam.controls import Controls, MidiInput
+from vjam.engine import Frame
 
 
 class Player:
@@ -114,11 +114,11 @@ def test_real_midi_port():
 
     assert knob.eval(frame()) == 0.5
     try:
-        port = mido.open_output("liveviz test", virtual=True)
+        port = mido.open_output("vjam test", virtual=True)
     except Exception as e:
         pytest.skip(f"no virtual MIDI here: {e}")
     midi.poll()
-    assert any("liveviz test" in name for name in midi.ports)
+    assert any("vjam test" in name for name in midi.ports)
     port.send(mido.Message("note_on", note=36, velocity=127))
     port.send(mido.Message("control_change", control=21, value=127))
     time.sleep(0.2)

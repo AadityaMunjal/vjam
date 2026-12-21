@@ -1,4 +1,4 @@
-from liveviz import *
+from vjam import *
 
 # For when you want to write WGSL yourself. p is the position; y runs from -1 to 1.
 

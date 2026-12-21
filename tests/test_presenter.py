@@ -4,12 +4,12 @@ import numpy as np
 import pytest
 import wgpu
 
-from liveviz.controls import Controls
-from liveviz.engine import Engine, Frame
-from liveviz.presenter import Presenter, Status, _key_text
-from liveviz.runner import Live
+from vjam.controls import Controls
+from vjam.engine import Engine, Frame
+from vjam.presenter import Presenter, Status, _key_text
+from vjam.runner import Live
 
-SKETCH = '''from liveviz import *
+SKETCH = '''from vjam import *
 stage = scenes({"1": solid(1, 0, 0), "2": solid(0, 1, 0)})
 beat = tempo(120)
 out(stage.film(key("9").toggle()).brightness(cc(21, start=1.0)) + beat.pulse * 0 + audio.bass * 0)
@@ -76,9 +76,9 @@ def test_click_a_control_and_drag_a_knob(tmp_path):
 
 
 @pytest.mark.parametrize("code", [
-    "from liveviz import *\nout(noise())",  # no scenes, no controls
-    "from liveviz import *\nout(scenes({str(i): solid(i / 40) for i in range(40)}))",
-    "from liveviz import *\nout(sum((solid(0) * key(c) for c in 'abcdefghijklmnopqrstuvwxyz'),"
+    "from vjam import *\nout(noise())",  # no scenes, no controls
+    "from vjam import *\nout(scenes({str(i): solid(i / 40) for i in range(40)}))",
+    "from vjam import *\nout(sum((solid(0) * key(c) for c in 'abcdefghijklmnopqrstuvwxyz'),"
     " solid(0)))",
 ])
 def test_draws_whatever_the_sketch(tmp_path, code):

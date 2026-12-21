@@ -34,7 +34,7 @@ def _watch_midi():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="liveviz", description="Live visuals as Python code.")
+    parser = argparse.ArgumentParser(prog="vjam", description="Live visuals as Python code.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="show a sketch and reload it whenever you save")
@@ -42,7 +42,7 @@ def main(argv=None):
     run.add_argument("--size", type=_size, default=(1280, 720))
     run.add_argument("--scale", type=float, default=1.0,
                      help="render resolution; lower is faster (0.5 is half)")
-    run.add_argument("--device", help="audio input: a name or number from `liveviz devices`")
+    run.add_argument("--device", help="audio input: a name or number from `vjam devices`")
     run.add_argument("--fullscreen", action="store_true")
     run.add_argument("--display", type=int, metavar="N",
                      help="go fullscreen on display N, such as a projector (1 is the main one)")
@@ -71,7 +71,7 @@ def main(argv=None):
         _watch_midi()
         return
     if not args.sketch.is_file():
-        sys.exit(f"liveviz: no such sketch: {args.sketch}")
+        sys.exit(f"vjam: no such sketch: {args.sketch}")
 
     from . import runner
     if args.command == "run":
@@ -80,4 +80,4 @@ def main(argv=None):
                         args.display, args.presenter)
     else:
         runner.render(args.sketch, args.output, args.seconds, args.size, args.fps, args.audio)
-        print(f"liveviz: wrote {args.output}")
+        print(f"vjam: wrote {args.output}")

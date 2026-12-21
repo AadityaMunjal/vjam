@@ -68,7 +68,7 @@ class Origin:
         self.start = start  # knobs only
         self.uses: set[str] = set()
         frame = sys._getframe(1)
-        while frame.f_back and frame.f_globals.get("__name__", "").startswith("liveviz."):
+        while frame.f_back and frame.f_globals.get("__name__", "").startswith("vjam."):
             frame = frame.f_back
         self.path, self.line = frame.f_code.co_filename, frame.f_lineno
         self.file = Path(self.path).name
@@ -208,7 +208,7 @@ def key(name, title=None, shared=False) -> Trigger:
 
 
 def note(number, title=None, channel=None, shared=False) -> Trigger:
-    """A MIDI note or pad, 0-127. Find numbers with `liveviz midi`."""
+    """A MIDI note or pad, 0-127. Find numbers with `vjam midi`."""
     _check_midi(number, channel)
     origin = Origin(f"note {number}", ("note", channel, number), shared, title)
     declared.append(origin)
@@ -351,19 +351,19 @@ class MidiInput:
             # Its note-offs will never arrive, so don't leave pads stuck down.
             self.controls.queue.extend((s, 0.0) for s in list(self.controls.held)
                                        if s[0] == "note")
-            print(f"liveviz: MIDI disconnected: {name}")
+            print(f"vjam: MIDI disconnected: {name}")
         for name in names - self.ports.keys():
             try:
                 self.ports[name] = mido.open_input(name, callback=self.receive)
                 self.failed.discard(name)
-                print(f"liveviz: MIDI connected: {name}")
+                print(f"vjam: MIDI connected: {name}")
             except Exception as e:
                 self._fail(name, e)
 
     def _fail(self, name, error):
         if name not in self.failed:
             self.failed.add(name)
-            print(f"liveviz: can't open {name}: {error}", file=sys.stderr)
+            print(f"vjam: can't open {name}: {error}", file=sys.stderr)
 
     def receive(self, m):
         if m.type in ("note_on", "note_off"):

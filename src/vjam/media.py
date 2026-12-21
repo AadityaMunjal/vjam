@@ -132,7 +132,7 @@ class VideoPlayer:
             image, self.next = self.next[2], None
         if self.error:
             error, self.error = self.error, None
-            print(f"liveviz: {self.path.name}: {error}", file=sys.stderr)
+            print(f"vjam: {self.path.name}: {error}", file=sys.stderr)
         if not ctx.offline and self.next is None:
             # The decoder is behind. Wait for it rather than skipping to catch up.
             self.clock = min(self.clock, self.last)
@@ -297,7 +297,7 @@ class TextPlayer:
             try:
                 picture = draw_text(*look)
             except Exception as e:
-                print(f"liveviz: can't draw text: {e}", file=sys.stderr)
+                print(f"vjam: can't draw text: {e}", file=sys.stderr)
                 picture = np.zeros((1, 1), np.uint8)
             with self.wake:
                 self.ready[look] = picture

@@ -1,10 +1,10 @@
-# liveviz
+# vjam
 
 Live visuals as Python code. Chain nodes together, save the file, and the window updates
 without restarting.
 
 ```python
-from liveviz import *
+from vjam import *
 
 dots = circle(0.06).move(0.6).kaleido(5).rotate(speed=0.1)
 trail = feedback(dots, zoom=1.015, hue=0.004, fade=0.98)
@@ -13,7 +13,7 @@ out(trail.bloom(audio.bass))
 
 ```sh
 uv sync
-uv run liveviz run examples/hello.py
+uv run vjam run examples/hello.py
 ```
 
 Python only describes the picture. It is compiled to shaders that run on the GPU.
@@ -92,9 +92,9 @@ scenes({"1": video("a.mp4").label("star loop")})
   say so with `key("0", shared=True)`.
 - Only the scene on screen is drawn, so a set can have as many as you like.
 - Saving keeps your scene, toggles, knobs, tempo and video position.
-- Run `liveviz midi` and hit things to find their numbers. Controllers can be plugged in or
+- Run `vjam midi` and hit things to find their numbers. Controllers can be plugged in or
   swapped while running.
-- `liveviz run show.py --display 2` goes fullscreen on a projector.
+- `vjam run show.py --display 2` goes fullscreen on a projector.
 - Keys only reach the show while its window is focused. MIDI works either way.
 
 ## Nodes
@@ -138,13 +138,13 @@ They support arithmetic, plus `.smooth(seconds)`, `.range(lo, hi)`, `.clamp(lo, 
 Audio signals listen to the default input, so macOS will ask to let your terminal use the
 microphone. If it is denied, the signals stay at 0. To react to sound playing on the computer,
 install a loopback device such as BlackHole and pass it with `--device`
-(`liveviz devices` lists them).
+(`vjam devices` lists them).
 
 ## Rendering
 
 ```sh
-uv run liveviz render sketch.py out.mp4 --audio song.mp3   # needs ffmpeg
-uv run liveviz render sketch.py still.png --seconds 3
+uv run vjam render sketch.py out.mp4 --audio song.mp3   # needs ffmpeg
+uv run vjam render sketch.py still.png --seconds 3
 ```
 
 If the live window is slow, `--scale 0.5` renders at half resolution, and

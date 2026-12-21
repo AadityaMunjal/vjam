@@ -1,14 +1,14 @@
 import pytest
 
-from liveviz.controls import Controls
-from liveviz.cues import build_sheet
-from liveviz.runner import load_sketch
+from vjam.controls import Controls
+from vjam.cues import build_sheet
+from vjam.runner import load_sketch
 
 
 @pytest.fixture
 def sheet(tmp_path):
     def load(code):
-        (tmp_path / "s.py").write_text("from liveviz import *\n" + code)
+        (tmp_path / "s.py").write_text("from vjam import *\n" + code)
         node = load_sketch(tmp_path / "s.py")
         return node, build_sheet()
     return load
@@ -39,7 +39,7 @@ out(show.dots(glitch_amount))
 
 
 def test_live_state(sheet):
-    from liveviz.engine import Engine, Frame
+    from vjam.engine import Engine, Frame
     node, s = sheet('''
 out(noise(cc(21, start=0.5)).film(key("9").toggle()).screens(counter("0", start=1))
     .overlay(circle(), over="a", inside="s"))''')
@@ -62,7 +62,7 @@ out(noise(cc(21, start=0.5)).film(key("9").toggle()).screens(counter("0", start=
 
 
 def test_scene_names_and_clicking(sheet):
-    from liveviz.engine import Frame
+    from vjam.engine import Frame
     node, _ = sheet('''
 soft_clouds = noise()
 stage = scenes({"1": soft_clouds, "2": osc().label("Stripes"), "3": osc()})
@@ -76,11 +76,11 @@ out(stage)''')
 
 
 def test_error_summary(tmp_path):
-    from liveviz.engine import Engine
-    from liveviz.runner import Live
+    from vjam.engine import Engine
+    from vjam.runner import Live
     live = Live(tmp_path / "s.py", Engine())
     for code, message in [("x = (", "line 1"), ("\nfoo()", "name 'foo' is not defined (s.py line 2)"),
-                          ("from liveviz import *\nout(noise())", None)]:
+                          ("from vjam import *\nout(noise())", None)]:
         (tmp_path / "s.py").write_text(code)
         live.load()
         assert live.error is None if message is None else message in live.error

@@ -3,11 +3,11 @@ import math
 import numpy as np
 import pytest
 
-import liveviz as lv
-from liveviz.audio import WINDOW, Analyzer
-from liveviz.compiler import compile_graph
-from liveviz.engine import Engine, Frame
-from liveviz.runner import Live, load_sketch
+import vjam as vj
+from vjam.audio import WINDOW, Analyzer
+from vjam.compiler import compile_graph
+from vjam.engine import Engine, Frame
+from vjam.runner import Live, load_sketch
 
 
 @pytest.fixture(scope="module")
@@ -30,26 +30,26 @@ def at(image, x, y):
     return image[int((1 - y) / 2 * h), int((x * h / w + 1) / 2 * w), :3].tolist()
 
 
-a = lv.noise()
+a = vj.noise()
 NODES = {
-    "noise": a, "color_noise": lv.color_noise(), "voronoi": lv.voronoi(),
-    "osc": lv.osc(offset=0.1), "circle": lv.circle(), "ring": lv.ring(),
-    "polygon": lv.polygon(5), "rect": lv.rect(), "gradient": lv.gradient(0.1),
-    "solid": lv.solid(0.5), "spectrum": lv.spectrum(), "waveform": lv.waveform(),
+    "noise": a, "color_noise": vj.color_noise(), "voronoi": vj.voronoi(),
+    "osc": vj.osc(offset=0.1), "circle": vj.circle(), "ring": vj.ring(),
+    "polygon": vj.polygon(5), "rect": vj.rect(), "gradient": vj.gradient(0.1),
+    "solid": vj.solid(0.5), "spectrum": vj.spectrum(), "waveform": vj.waveform(),
     "zoom": a.zoom(2), "rotate": a.rotate(0.1, speed=1), "move": a.move(0.1, 0.2),
     "scroll": a.scroll(1), "tile": a.tile(3), "mirror": a.mirror(), "kaleido": a.kaleido(),
-    "pixelate": a.pixelate(8), "swirl": a.swirl(), "displace": a.displace(lv.color_noise()),
+    "pixelate": a.pixelate(8), "swirl": a.swirl(), "displace": a.displace(vj.color_noise()),
     "rgb_shift": a.rgb_shift(), "hue": a.hue(0.3), "saturate": a.saturate(),
     "brightness": a.brightness(2), "contrast": a.contrast(), "gamma": a.gamma(2),
     "threshold": a.threshold(), "posterize": a.posterize(), "tint": a.tint(1, 0.5, 0.2),
-    "palette": a.palette("fire"), "sub": 1 - a, "div": a / 2, "add": a + a * lv.lfo(1),
-    "lighten": a.lighten(lv.osc()), "darken": a.darken(0.2), "diff": a.diff(lv.osc()),
-    "screen": a.screen(a), "mix": a.mix(lv.osc(), lv.gradient()), "mask": a.mask(lv.circle()),
-    "over": lv.circle().over(a), "buffer": a.buffer(), "blur": a.blur(), "bloom": a.bloom(),
-    "feedback": lv.feedback(a), "invert": lv.circle().invert(),
-    "node as parameter": a.hue(lv.osc()),
+    "palette": a.palette("fire"), "sub": 1 - a, "div": a / 2, "add": a + a * vj.lfo(1),
+    "lighten": a.lighten(vj.osc()), "darken": a.darken(0.2), "diff": a.diff(vj.osc()),
+    "screen": a.screen(a), "mix": a.mix(vj.osc(), vj.gradient()), "mask": a.mask(vj.circle()),
+    "over": vj.circle().over(a), "buffer": a.buffer(), "blur": a.blur(), "bloom": a.bloom(),
+    "feedback": vj.feedback(a), "invert": vj.circle().invert(),
+    "node as parameter": a.hue(vj.osc()),
     "blur inside feedback": a.feedback(lambda last: last.blur(0.01) * 0.9),
-    "nested feedback": lv.feedback(lv.feedback(a).zoom(1.1), hue=0.1),
+    "nested feedback": vj.feedback(vj.feedback(a).zoom(1.1), hue=0.1),
 }
 
 
@@ -65,42 +65,42 @@ def lv_levels():
 
 
 def test_every_palette_draws(engine):
-    for name in lv.PALETTES:
-        assert show(engine, lv.gradient().palette(name))[..., :3].max() > 0
+    for name in vj.PALETTES:
+        assert show(engine, vj.gradient().palette(name))[..., :3].max() > 0
 
 
 def test_coordinates(engine):
-    dot = lv.circle(0.1).move(0.5, 0.5)
+    dot = vj.circle(0.1).move(0.5, 0.5)
     for size in [(64, 64), (128, 64)]:
         image = show(engine, dot, size=size)
         assert at(image, 0.5, 0.5) == [255] * 3
         assert at(image, -0.5, 0.5) == at(image, 0.5, -0.5) == [0] * 3
         assert (show(engine, dot.buffer(), size=size) == image).all()
     # A quarter turn anticlockwise takes the right side to the top.
-    assert at(show(engine, lv.circle(0.1).move(0.5).rotate(0.25)), 0, 0.5) == [255] * 3
+    assert at(show(engine, vj.circle(0.1).move(0.5).rotate(0.25)), 0, 0.5) == [255] * 3
 
 
 def test_colour_is_exact(engine):
-    assert at(show(engine, lv.solid(1, 0.5, 0)), 0, 0) == pytest.approx([255, 128, 0], abs=1)
-    assert at(show(engine, lv.solid(1, 0, 0).hue(1 / 3)), 0, 0) == pytest.approx([0, 255, 0], abs=1)
+    assert at(show(engine, vj.solid(1, 0.5, 0)), 0, 0) == pytest.approx([255, 128, 0], abs=1)
+    assert at(show(engine, vj.solid(1, 0, 0).hue(1 / 3)), 0, 0) == pytest.approx([0, 255, 0], abs=1)
 
 
 def test_feedback_leaves_a_fading_trail(engine):
-    flash = lv.solid(lv.signal(lambda t: 1.0 if t == 0 else 0.0))
-    image = show(engine, lv.feedback(flash, fade=0.5), count=3)
+    flash = vj.solid(vj.signal(lambda t: 1.0 if t == 0 else 0.0))
+    image = show(engine, vj.feedback(flash, fade=0.5), count=3)
     assert at(image, 0, 0)[0] == pytest.approx(64, abs=2)
 
 
 def test_feedback_survives_reload(engine):
-    flash = lv.solid(lv.signal(lambda t: 1.0 if t == 0 else 0.0))
-    show(engine, lv.feedback(flash, fade=1.0))
-    engine.load(lv.feedback(lv.solid(0), fade=1.0).hue(0))
+    flash = vj.solid(vj.signal(lambda t: 1.0 if t == 0 else 0.0))
+    show(engine, vj.feedback(flash, fade=1.0))
+    engine.load(vj.feedback(vj.solid(0), fade=1.0).hue(0))
     assert at(engine.read(Frame(frame=1)).astype(int), 0, 0) == [255] * 3
 
 
 def test_speed_signal_is_integrated(engine):
     """Motion must not jump when an audio-driven speed changes."""
-    speed = lv.signal(lambda t: 2.0)
+    speed = vj.signal(lambda t: 2.0)
     phase = speed.integrate()
     frames = [Frame(frame=i, dt=0.5) for i in range(3)]
     assert [phase.eval(f) for f in frames] == [1, 2, 3]
@@ -109,22 +109,22 @@ def test_speed_signal_is_integrated(engine):
 
 def test_signals():
     f = Frame(time=0.25, frame=1)
-    assert lv.lfo(1, 10, 20).eval(f) == pytest.approx(15)
-    assert lv.lfo(1, shape="square").eval(f) == 1
-    assert (1 - lv.t * 2).eval(f) == 0.5
-    assert (2 / lv.signal(lambda t: 4)).eval(f) == 0.5
+    assert vj.lfo(1, 10, 20).eval(f) == pytest.approx(15)
+    assert vj.lfo(1, shape="square").eval(f) == 1
+    assert (1 - vj.t * 2).eval(f) == 0.5
+    assert (2 / vj.signal(lambda t: 4)).eval(f) == 0.5
     with pytest.raises(TypeError, match="changes over time"):
-        bool(lv.t)
+        bool(vj.t)
 
 
 def test_audio_is_only_used_when_needed():
-    assert not compile_graph(lv.noise()).needs_audio
-    assert compile_graph(lv.noise(speed=lv.audio.bass * 2)).needs_audio
-    assert compile_graph(lv.noise() + lv.spectrum()).needs_audio
+    assert not compile_graph(vj.noise()).needs_audio
+    assert compile_graph(vj.noise(speed=vj.audio.bass * 2)).needs_audio
+    assert compile_graph(vj.noise() + vj.spectrum()).needs_audio
 
 
 def test_broken_signal_holds_last_value(engine, capsys):
-    node = lv.solid(lv.signal(lambda t: 1 / (1 if t == 0 else 0)))
+    node = vj.solid(vj.signal(lambda t: 1 / (1 if t == 0 else 0)))
     assert at(show(engine, node, count=3), 0, 0) == [255] * 3
     assert capsys.readouterr().err.count("ZeroDivisionError") == 1
 
@@ -138,26 +138,26 @@ def test_broken_signal_holds_last_value(engine, capsys):
 ])
 def test_bad_save_keeps_last_working_version(engine, tmp_path, bad):
     sketch = tmp_path / "s.py"
-    sketch.write_text("from liveviz import *\nout(solid(1))")
+    sketch.write_text("from vjam import *\nout(solid(1))")
     live = Live(sketch, engine)
     assert live.load()
     good = engine.program
-    sketch.write_text("from liveviz import *\n" + bad)
+    sketch.write_text("from vjam import *\n" + bad)
     live.poll()
     assert engine.program is good
     assert at(engine.read(Frame(frame=1)).astype(int), 0, 0) == [255] * 3
-    sketch.write_text("from liveviz import *\nout(solid(0))  # fixed")
+    sketch.write_text("from vjam import *\nout(solid(0))  # fixed")
     live.poll()
     assert at(engine.read(Frame(frame=2)).astype(int), 0, 0) == [0] * 3
 
 
 def test_helpful_errors():
     with pytest.raises(TypeError, match="radius must be a number"):
-        lv.circle("big")
+        vj.circle("big")
     with pytest.raises(ValueError, match="sunset"):
-        lv.noise().palette("nope")
+        vj.noise().palette("nope")
     with pytest.raises(TypeError, match="speed"):
-        lv.noise(speed=lv.noise())
+        vj.noise(speed=vj.noise())
 
 
 def test_audio_bands():

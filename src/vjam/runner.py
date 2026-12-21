@@ -36,7 +36,7 @@ def out(node):
     # Reached when the sketch is started directly, as `python sketch.py`.
     path = getattr(sys.modules.get("__main__"), "__file__", None)
     if path is None:
-        raise RuntimeError("out() needs a sketch file; run it with: liveviz run sketch.py")
+        raise RuntimeError("out() needs a sketch file; run it with: vjam run sketch.py")
     run_live(path)
     sys.exit()
 
@@ -69,7 +69,7 @@ def _helpers() -> dict[str, str]:
     found = {}
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
-        if (file and name != "__main__" and name.split(".")[0] != "liveviz"
+        if (file and name != "__main__" and name.split(".")[0] != "vjam"
                 and "site-packages" not in file and Path(file).is_relative_to(_folder)):
             found[name] = file
     return found
@@ -121,13 +121,13 @@ class Live:
         finally:
             for file in map(Path, _helpers().values()):
                 self.seen.setdefault(file, self._stat(file))
-        print(f"liveviz: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
+        print(f"vjam: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
         self.error = None
         self.sheet = build_sheet()
         found = clashes()
         for message in found:
             if message not in self.warned:  # once, not on every save
-                print(f"liveviz: key {message}. If that's on purpose, use shared=True",
+                print(f"vjam: key {message}. If that's on purpose, use shared=True",
                       file=sys.stderr)
         self.warned = found
         return True
@@ -139,7 +139,7 @@ class Live:
             return
         self.seen = now
         if not self.load():
-            print("liveviz: still showing the last working version", file=sys.stderr)
+            print("vjam: still showing the last working version", file=sys.stderr)
 
 
 def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
@@ -159,7 +159,7 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
 
     controls = Controls()
     midi = MidiInput(controls)
-    canvas = RenderCanvas(size=size, title=f"liveviz: {Path(path).name}",
+    canvas = RenderCanvas(size=size, title=f"vjam: {Path(path).name}",
                           update_mode="continuous", max_fps=60)
     context = canvas.get_context("wgpu")
     # Avoid sRGB formats: they would brighten colours a second time.
@@ -200,9 +200,9 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             state["save"] = False
             name = f"screenshot-{time.strftime('%Y%m%d-%H%M%S')}.png"
             write_png(name, engine.capture())
-            print(f"liveviz: saved {name}")
+            print(f"vjam: saved {name}")
         if seconds is not None and state["time"] >= seconds:
-            print(f"liveviz: drew {state['frame']} frames in {state['time']:.1f} s")
+            print(f"vjam: drew {state['frame']} frames in {state['time']:.1f} s")
             close()
         if hidden:
             raise hidden  # tells the window there's nothing to put on screen
@@ -218,7 +218,7 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             state["desk"] = None
             return
         # Never waits for the screen, so it can't slow the show down.
-        desk = RenderCanvas(size=(1280, 800), title="liveviz presenter", vsync=False,
+        desk = RenderCanvas(size=(1280, 800), title="vjam presenter", vsync=False,
                             update_mode="continuous", max_fps=30)
         desk_context = desk.get_context("wgpu")
         desk_context.configure(device=engine.device, format=fmt)
@@ -298,13 +298,13 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
     if display and not 1 <= display <= len(glfw.get_monitors()):
         names = [f"{i}: {glfw.get_monitor_name(m).decode()}"
                  for i, m in enumerate(glfw.get_monitors(), 1)]
-        raise SystemExit(f"liveviz: no display {display}. Connected: {', '.join(names)}")
+        raise SystemExit(f"vjam: no display {display}. Connected: {', '.join(names)}")
     canvas.request_draw(draw)
     if presenter or (display or 1) > 1:
         toggle_presenter()
     if fullscreen or display:
         toggle_fullscreen()
-    print("liveviz: edit and save to update. "
+    print("vjam: edit and save to update. "
           "Cmd or ctrl with: P presenter view, F fullscreen, S screenshot, Q quit")
     try:
         loop.run()
@@ -359,7 +359,7 @@ def render(path, output, seconds=None, size=(1280, 720), fps=60, audio=None):
         for i, image in enumerate(images, 2):
             process.stdin.write(image.tobytes())
             if i % fps == 0:
-                print(f"\rliveviz: {i}/{count} frames", end="", flush=True)
+                print(f"\rvjam: {i}/{count} frames", end="", flush=True)
         print()
     except BrokenPipeError:
         pass  # ffmpeg has already printed why it stopped

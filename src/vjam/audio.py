@@ -103,9 +103,9 @@ class LiveInput:
                 samplerate=rate, blocksize=256, callback=self._callback)
             self.stream.start()
             self.name = info["name"]
-            print(f"liveviz: listening to {info['name']}")
+            print(f"vjam: listening to {info['name']}")
         except Exception as e:
-            print(f"liveviz: no audio input ({e}); audio signals will stay at 0", file=sys.stderr)
+            print(f"vjam: no audio input ({e}); audio signals will stay at 0", file=sys.stderr)
 
     def _callback(self, data, frames, time_info, status):
         # Replaced in one step, so the drawing thread never sees a half-written ring.

@@ -77,7 +77,7 @@ class Program:
     def warn(self, message):
         if message not in self.warned:
             self.warned.add(message)
-            print(f"liveviz: {message}", file=sys.stderr)
+            print(f"vjam: {message}", file=sys.stderr)
 
     def bound(self, i):
         """What pass i actually samples this frame."""

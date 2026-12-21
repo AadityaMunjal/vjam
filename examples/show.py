@@ -6,10 +6,10 @@
   q          glitch while held
   w          words on/off
 
-To use your own controller, run `uv run liveviz midi`, hit its pads and turn its knobs,
+To use your own controller, run `uv run vjam midi`, hit its pads and turn its knobs,
 and put the numbers it prints below.
 """
-from liveviz import *
+from vjam import *
 
 beat = tempo(120, tap=key("space") | note(40))
 flash = (key("j") | note(36)).hit(0.4)
