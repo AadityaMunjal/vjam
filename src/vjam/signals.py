@@ -196,6 +196,17 @@ def rand(lo=0.0, hi=1.0, rate=30) -> Signal:
     return Signal(step)
 
 
+class _Clock(Signal):
+    """Seconds since the start. `t * 0.1` is a speed, so it carries on over a save like one."""
+
+    def __mul__(self, o):
+        return Phase("t", o) if isinstance(o, (int, float)) else super().__mul__(o)
+    __rmul__ = __mul__
+
+    def __truediv__(self, o):
+        return self * (1 / o) if isinstance(o, (int, float)) else super().__truediv__(o)
+
+
 class _Mouse:
     """Pointer position: x and y from -1 to 1 (y up), `down` is 1 while pressed."""
     x = Signal(lambda c: c.mouse[0])
@@ -212,6 +223,6 @@ class _Audio:
     beat = Signal(lambda c: c.audio.beat, needs_audio=True)
 
 
-t = Signal(lambda c: c.time)
+t = _Clock(lambda c: c.time)
 mouse = _Mouse()
 audio = _Audio()

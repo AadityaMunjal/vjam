@@ -69,7 +69,7 @@ def test_a_new_speed_carries_on_from_the_old_one(show, before, after):
 @pytest.mark.parametrize("node", [
     "solid(0).rotate(speed={})", "solid(0).scroll({})", "solid(0).scroll(0, {})",
     "noise(speed={})", "color_noise(speed={})", "voronoi(speed={})", "solid(0).glitch(rate={})",
-    "solid(lfo({}, shape='saw'))"])
+    "solid(lfo({}, shape='saw'))", "solid(t * {})", "solid({} * t)", "solid(1 + t / (1 / {}))"])
 def test_everything_with_a_speed(show, node):
     show.save(f"out({node.format(0.03)})")
     before = show.play(10)

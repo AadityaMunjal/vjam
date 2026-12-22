@@ -147,7 +147,7 @@ feedback(src, lambda last: last.zoom(1.02).displace(color_noise(2), 0.01) * 0.97
 
 Numbers that change over time:
 
-- `t`: seconds since the start
+- `t`: seconds since the start. `t * 0.1` is a speed, so it can be edited without a jump
 - `lfo(freq, lo, hi, shape)`, `sin(...)`, `cos(...)`
 - `audio.bass`, `.mid`, `.high`, `.level`, `.beat`
 - `mouse.x`, `.y`, `.down`
