@@ -66,7 +66,8 @@ class Gig:
         return self.tape.path
 
 
-def test_a_replay_matches_the_show_exactly(tmp_path, engine):
+@pytest.mark.parametrize("landing", ["", "landing(beat, bars=1)"])
+def test_a_replay_matches_the_show_exactly(tmp_path, engine, landing):
     helper, luck = tmp_path / "gig_shapes.py", random.Random(1)
     Gig.write(helper, "dot = circle(0.3).move(rand(-0.5, 0.5, rate=20))")
     sketch = """
@@ -79,7 +80,7 @@ stage = scenes({"1": gig_shapes.dot, "2": noise(speed=audio.bass) * np.random.ra
 show = feedback(stage + color("red") * key("j").hit(), zoom=1.05, hue=0.02)
 show = show.rotate(speed=SPEED).move(mouse.x * 0.2, beat.pulse * 0.2) + waveform()
 out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
-"""
+""" + landing
     gig = Gig(tmp_path, engine, sketch.replace("SPEED", "0.3"), sound=True)
     keys = {5: ["j"], 12: ["2"], 20: ["space"], 35: ["space", "j"], 50: ["1"], 61: ["0"], 80: ["3"]}
     saves = {30: (gig.sketch, sketch.replace("SPEED", "0.5")),

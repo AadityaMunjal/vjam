@@ -97,9 +97,11 @@ declared: list[Origin] = []  # every place that names a key, note or knob
 used: list[Use] = []
 tempos: dict[tuple, float] = {}  # name in Controls.memory -> bpm in the sketch
 
+landings: list = []  # the last one is how this version arrives
+
 
 def forget():
-    for found in (declared, used, tempos, phases):
+    for found in (declared, used, tempos, phases, landings):
         found.clear()
 
 

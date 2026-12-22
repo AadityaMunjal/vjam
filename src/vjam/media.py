@@ -27,7 +27,7 @@ class Media(Node):
     doesn't restart videos.
     """
     kind = "media"
-    signals = ()
+    look = None  # if two with the same key differ in this, a landing crossfades them
 
     def __init__(self, key, fit, sharp=False, grey=False):
         if fit not in ("cover", "contain"):
@@ -222,6 +222,7 @@ class Text(Media):
         super().__init__(("text",), "cover", grey=True)
         self.pages, self.size, self.fonts, self.width = pages, size, fonts, width
         self.index, self.font_index = to_signal(index), to_signal(font_index)
+        self.look = pages, size, fonts, width
 
     def player(self):
         return TextPlayer()

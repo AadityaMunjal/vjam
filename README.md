@@ -78,6 +78,23 @@ Both are in [`examples/words.py`](https://github.com/AadityaMunjal/vjam/blob/mas
 `examples/show.py` is a small set to start from. A bigger one can be split into files that the
 sketch imports; saving any of them updates the show.
 
+### Gliding saves
+
+A save normally cuts to the new version. Add `landing()` anywhere in the sketch and it glides
+there instead, arriving on a bar line:
+
+```python
+beat = tempo(120, tap="space")
+landing(beat, bars=4, now="enter")
+```
+
+Changed numbers glide to their new values, and speeds ease across. Anything else crossfades,
+with both versions playing until the new one has taken over. Saving again on the way starts from
+what's on screen.
+
+The `now` key finishes it at once, and `landing(3)` takes three seconds instead of counting bars.
+The version you save decides how it arrives, so take the line out for a hard cut.
+
 ### Presenter view
 
 Press `cmd+P`, or start with `--presenter`. It opens by itself with `--display 2`, so the show is

@@ -126,7 +126,7 @@ class Presenter:
         big_h = min(h - min(room, h * 0.6) - (14 if groups else 0), w / aspect)
         big_w = big_h * aspect
         left = x + (w - big_w) / 2
-        ui.picture(engine.program.surface.view(-1), left, y, big_w, big_h, 4)
+        ui.picture(engine.picture(), left, y, big_w, big_h, 4)
         ui.rect(left, y, big_w, big_h, LIVE, 4, outline=2)
         ui.rect(left + 10, y + 10, ui.measure("LIVE", 12, bold=True) + 16, 22, LIVE, 4)
         ui.text(left + 18, y + 14, "LIVE", 12, (1, 1, 1, 1), bold=True)

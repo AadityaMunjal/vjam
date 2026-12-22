@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .controls import Controls, clashes, forget
+from .controls import Controls, clashes, forget, landings
 from .cues import Sheet, build_sheet
 from .engine import Engine, Frame
 from .nodes import Node
@@ -106,7 +106,8 @@ def load_version(engine, path, source, seed):
     random.seed(seed)
     np.random.seed(seed)
     try:
-        engine.load(load_sketch(path, source), phases)
+        root = load_sketch(path, source)
+        engine.load(root, phases, landings[-1] if landings else None)
     except BaseException:
         random.setstate(luck[0])
         np.random.set_state(luck[1])

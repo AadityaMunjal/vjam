@@ -97,10 +97,13 @@ class Phase(Signal):
         self.speed = speed
         self.offset = 0.0
         self.at = None  # (position, time) when it was last worked out
+        self.easing = None  # (the phase before, its last position, the landing)
         phases.append(self)
 
     def _move(self, c):
-        if self.changes:
+        if self.easing:
+            position = self._ease(c)
+        elif self.changes:
             self.offset += self.speed.eval(c) * c.dt
             position = self.offset
         else:
@@ -109,17 +112,31 @@ class Phase(Signal):
             self.at = position, c.time
         return position
 
-    def take_over(self, old):
+    def _ease(self, c):
+        """Change from the old speed to the new one. Blending positions instead would lurch."""
+        before, was, landing = self.easing
+        speed, now = self.speed.eval(c) if self.changes else self.speed, before.eval(c)
+        k = landing.progress
+        position = self.at[0] + (now - was) * (1 - k) + speed * c.dt * k
+        self.easing = (before, now, landing) if k < 1 else None
+        self._continue_from(position, c.time)
+        return position
+
+    def _continue_from(self, position, time):
+        self.offset = position if self.changes else position - time * self.speed
+
+    def take_over(self, old, landing=None):
         if old.at:
-            position, time = self.at = old.at
-            self.offset = position if self.changes else position - time * self.speed
+            self.at = old.at
+            self._continue_from(*old.at)
+            self.easing = landing and (old, old.at[0], landing)
 
 
-def carry_on(old, new):
+def carry_on(old, new, landing=None):
     """Let each phase in a new version of a sketch continue from the one it replaces.
 
     Lines the two lists up with the fewest edits, so changing, adding or removing one
-    moving thing leaves the others alone.
+    moving thing leaves the others alone. With a `landing`, speeds ease across.
     """
     def edits(a, b):
         if a.kind != b.kind:
@@ -136,7 +153,7 @@ def carry_on(old, new):
     i = j = 0
     while i < len(old) and j < len(new):
         if cost[i][j] == cost[i + 1][j + 1] + edits(old[i], new[j]):
-            new[j].take_over(old[i])
+            new[j].take_over(old[i], landing)
             i, j = i + 1, j + 1
         elif cost[i][j] == cost[i + 1][j] + 1:
             i += 1
