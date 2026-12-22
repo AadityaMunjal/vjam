@@ -10,7 +10,7 @@ import wgpu
 from .audio import AudioLevels
 from .compiler import PARAM_OFFSET, UNIFORM_VEC4S, Graph, compile_graph
 from .controls import Controls
-from .signals import Signal
+from .signals import Phase, Signal, carry_on
 
 FORMAT = "rgba16float"
 PREVIEW_HEIGHT = 216
@@ -60,6 +60,7 @@ class Program:
         self.values = [0.0 if isinstance(v, Signal) else float(v) for v in self.graph.params]
         self.signals = [(i, v) for i, v in enumerate(self.graph.params) if isinstance(v, Signal)]
         self.media: list[MediaSlot] = []  # one per graph.media
+        self.phases: list[Phase] = []  # everything that moves
         self.surface: Surface | None = None  # what's on screen
         self.previews: Surface | None = None  # small copies of hidden scenes
         self.warned: set[str] = set()
@@ -173,9 +174,14 @@ class Engine:
             fragment={"module": module, "entry_point": "fs", "targets": [{"format": fmt}]},
             primitive={"topology": "triangle-list"})
 
-    def load(self, root):
-        """Swap in a new graph. If it fails to compile, the current one is untouched."""
+    def load(self, root, phases=()):
+        """Swap in a new graph. If it fails to compile, the current one is untouched.
+
+        `phases` is everything that moves in it, to carry on from the current graph's.
+        """
         new = Program(self, root)
+        new.phases = list(phases)
+        carry_on(self.program.phases if self.program else [], new.phases)
         old = list(self.program.media) if self.program else []
         reused = []
         try:

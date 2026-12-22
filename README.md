@@ -113,7 +113,8 @@ scenes({"1": video("a.mp4").label("star loop")})
 - You get a warning when one key is used for two things in different places. If you meant it,
   say so with `key("0", shared=True)`.
 - Only the scene on screen is drawn, so a set can have as many as you like.
-- Saving keeps your scene, toggles, knobs, tempo and video position.
+- Saving keeps your scene, toggles, knobs, tempo and video position. Anything moving carries on
+  from where it is, even if you change its speed.
 - Run `vjam midi` and hit things to find their numbers. Controllers can be plugged in or
   swapped while running.
 - `vjam run show.py --display 2` goes fullscreen on a projector.

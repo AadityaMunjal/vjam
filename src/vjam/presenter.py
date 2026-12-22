@@ -278,7 +278,7 @@ class Presenter:
     def _tempo(self, s, x, y, w):
         ui = self.ui
         if s.sheet.tempos:
-            beats, bpm, _ = self.controls.memory.get(s.sheet.tempos[0], ((0, 0, []),))[0]
+            beats, bpm, *_ = self.controls.memory.get(s.sheet.tempos[0], ((0, 0),))[0]
             length = ui.text(x, y - 2, f"{bpm:.1f} bpm", 16, TEXT, bold=True)
             for i in range(4):
                 on = int(beats) % 4 == i

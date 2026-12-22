@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 
-from .signals import Signal, to_signal
+from .signals import Signal, phases, to_signal
 
 
 class Controls:
@@ -93,11 +93,11 @@ class Use:
 # What the sketch being loaded has asked for. Cleared before each load.
 declared: list[Origin] = []  # every place that names a key, note or knob
 used: list[Use] = []
-tempos: list[tuple] = []
+tempos: dict[tuple, float] = {}  # name in Controls.memory -> bpm in the sketch
 
 
 def forget():
-    for found in (declared, used, tempos):
+    for found in (declared, used, tempos, phases):
         found.clear()
 
 
@@ -293,11 +293,16 @@ class Tempo:
     def __init__(self, bpm, tap):
         if isinstance(bpm, bool) or not isinstance(bpm, (int, float)) or bpm <= 0:
             raise ValueError("bpm must be a number above 0")
-        name = ("tempo", bpm, None if tap is None else tap.name)
-        tempos.append(name)
+        # Told apart by number, not bpm, so that editing the bpm doesn't lose the beat.
+        n = 0
+        while tempos.get(name := ("tempo", None if tap is None else tap.name, n), bpm) != bpm:
+            n += 1
+        tempos[name] = bpm
 
         def step(state, c):
-            beats, rate, taps = state
+            beats, rate, taps, written = state
+            if written != bpm:
+                rate, taps = float(bpm), []
             beats += c.dt * rate / 60
             if tap is not None and tap.presses(c):
                 if taps and c.time - taps[-1] > 2:
@@ -306,11 +311,11 @@ class Tempo:
                 if len(taps) > 1 and taps[-1] > taps[0]:
                     rate = 60 * (len(taps) - 1) / (taps[-1] - taps[0])
                 beats = float(round(beats))  # the tap is on the beat
-            return beats, rate, taps
+            return beats, rate, taps, bpm
 
         def part(f):
             return Signal(lambda c: f(*c.controls.remember(
-                name, c, (0.0, float(bpm), []), lambda s: step(s, c))[:2]))
+                name, c, (0.0, float(bpm), [], bpm), lambda s: step(s, c))[:2]))
         self.beats = part(lambda beats, rate: beats)  # beats so far
         self.bpm = part(lambda beats, rate: rate)
         self.phase = part(lambda beats, rate: beats % 1)  # 0..1 over each beat

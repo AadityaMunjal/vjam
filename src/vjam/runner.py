@@ -14,6 +14,7 @@ from .controls import Controls, clashes, forget
 from .cues import Sheet, build_sheet
 from .engine import Engine, Frame
 from .nodes import Node
+from .signals import phases
 
 _collecting: list | None = None  # set while a sketch is being loaded
 _folder = Path()
@@ -113,7 +114,7 @@ class Live:
             del sys.modules[name]  # so edits to them are picked up too
         sys.dont_write_bytecode = True  # cached bytecode can miss two quick saves
         try:
-            self.engine.load(load_sketch(self.path))
+            self.engine.load(load_sketch(self.path), phases)
         except (Exception, SystemExit) as e:
             traceback.print_exc()
             self.error = _summary(e)

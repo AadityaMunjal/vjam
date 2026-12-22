@@ -74,12 +74,74 @@ class Signal:
 
     def integrate(self):
         """Running total over time. Turns a changing speed into a smooth position."""
-        total = [0.0]
+        return Phase("integrate", self)
 
-        def step(c):
-            total[0] += self.eval(c) * c.dt
-            return total[0]
-        return Signal(step, (self,))
+
+# Everything that moves in the sketch being loaded. Cleared before each load.
+phases: list[Phase] = []
+
+
+class Phase(Signal):
+    """How far something moving has got: its speed, added up over time.
+
+    Saving a sketch makes new ones. They take over from the old ones in carry_on(), so
+    changing a speed never makes the picture jump.
+    """
+
+    def __init__(self, kind, speed):
+        if not isinstance(speed, (int, float, Signal)):
+            raise TypeError(f"speed must be a number or a signal, not {type(speed).__name__}")
+        self.changes = isinstance(speed, Signal)
+        super().__init__(self._move, (speed,) if self.changes else ())
+        self.kind = kind  # what's moving, such as "rotate"
+        self.speed = speed
+        self.offset = 0.0
+        self.at = None  # (position, time) when it was last worked out
+        phases.append(self)
+
+    def _move(self, c):
+        if self.changes:
+            self.offset += self.speed.eval(c) * c.dt
+            position = self.offset
+        else:
+            position = self.offset + c.time * self.speed
+        if math.isfinite(position):
+            self.at = position, c.time
+        return position
+
+    def take_over(self, old):
+        if old.at:
+            position, time = self.at = old.at
+            self.offset = position if self.changes else position - time * self.speed
+
+
+def carry_on(old, new):
+    """Let each phase in a new version of a sketch continue from the one it replaces.
+
+    Lines the two lists up with the fewest edits, so changing, adding or removing one
+    moving thing leaves the others alone.
+    """
+    def edits(a, b):
+        if a.kind != b.kind:
+            return math.inf
+        return 0 if a.changes and b.changes else int(a.speed != b.speed)
+
+    # cost[i][j]: the fewest edits that turn old[i:] into new[j:]
+    cost = [[len(old) - i + len(new) - j for j in range(len(new) + 1)]
+            for i in range(len(old) + 1)]
+    for i in reversed(range(len(old))):
+        for j in reversed(range(len(new))):
+            cost[i][j] = min(cost[i + 1][j + 1] + edits(old[i], new[j]),
+                             cost[i + 1][j] + 1, cost[i][j + 1] + 1)
+    i = j = 0
+    while i < len(old) and j < len(new):
+        if cost[i][j] == cost[i + 1][j + 1] + edits(old[i], new[j]):
+            new[j].take_over(old[i])
+            i, j = i + 1, j + 1
+        elif cost[i][j] == cost[i + 1][j] + 1:
+            i += 1
+        else:
+            j += 1
 
 
 def to_signal(x) -> Signal:
@@ -117,7 +179,7 @@ def lfo(freq=1.0, lo=0.0, hi=1.0, shape="sine") -> Signal:
     }
     if shape not in shapes:
         raise ValueError(f"unknown lfo shape {shape!r}; choose from {', '.join(shapes)}")
-    phase = freq.integrate() if isinstance(freq, Signal) else t * freq
+    phase = Phase("lfo", freq)
     wave = Signal(lambda c: shapes[shape](phase.eval(c) % 1.0), (phase,))
     return wave.range(lo, hi)
 

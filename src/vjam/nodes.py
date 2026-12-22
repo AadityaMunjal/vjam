@@ -13,7 +13,7 @@ import re
 
 from . import looks
 from .controls import radio
-from .signals import Signal, t
+from .signals import Phase, Signal
 
 Number = "float | Signal | Node"
 _IDENT = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
@@ -57,14 +57,14 @@ class Node:
     def rotate(self, angle=0.0, speed=0.0):
         """Angle and speed are in turns: 0.25 is a quarter turn."""
         return self._op("return A(rot(p, -(angle + phase) * TAU));",
-                        angle=angle, phase=_phase(speed))
+                        angle=angle, phase=Phase("rotate", speed))
 
     def move(self, x=0.0, y=0.0):
         return self._op("return A(p - vec2f(x, y));", x=x, y=y)
 
     def scroll(self, x=0.0, y=0.0):
         """Move continuously, x and y in units per second."""
-        return self.move(_phase(x), _phase(y))
+        return self.move(Phase("scroll x", x), Phase("scroll y", y))
 
     def tile(self, x=2.0, y=None):
         """Repeat the image in a grid."""
@@ -112,7 +112,7 @@ class Node:
             let d = vec2f(0.03 * amount * hash3(vec3f(seed, 3.0, 1.0)).x, 0.0);
             let l = A(q - d); let c = A(q); let h = A(q + d);
             return vec4f(l.r, c.g, h.b, max(c.a, max(l.a, h.a)));""",
-            amount=amount, bands=bands, tick=_phase(rate))
+            amount=amount, bands=bands, tick=Phase("glitch", rate))
 
     # ---- colour ----
     def hue(self, amount=0.0):
@@ -354,13 +354,6 @@ def feedback(src, fn=None, *, zoom=1.0, rotate=0.0, x=0.0, y=0.0, hue=0.0, fade=
     return Feedback(build)
 
 
-def _phase(speed):
-    if isinstance(speed, Node):
-        raise TypeError("speed must be a number or a signal, not a node")
-    # Integrating keeps motion smooth when the speed itself changes.
-    return speed.integrate() if isinstance(speed, Signal) else t * speed
-
-
 # ---- sources ----
 def noise(scale=3.0, speed=0.2, octaves=3):
     """Soft, drifting clouds."""
@@ -370,7 +363,7 @@ def noise(scale=3.0, speed=0.2, octaves=3):
             sum += amp * noise3(q); total += amp; q = q * 2.03 + 17.1; amp *= 0.5;
         }
         return vec4f(vec3f(sum / total), 1.0);""",
-        params=dict(scale=scale, phase=_phase(speed), octaves=octaves))
+        params=dict(scale=scale, phase=Phase("noise", speed), octaves=octaves))
 
 
 def color_noise(scale=3.0, speed=0.2):
@@ -378,7 +371,7 @@ def color_noise(scale=3.0, speed=0.2):
     return Node("""
         let q = vec3f(p * scale, phase);
         return vec4f(noise3(q), noise3(q + 31.7), noise3(q + 74.3), 1.0);""",
-        params=dict(scale=scale, phase=_phase(speed)))
+        params=dict(scale=scale, phase=Phase("color_noise", speed)))
 
 
 def voronoi(scale=4.0, speed=0.3):
@@ -391,7 +384,7 @@ def voronoi(scale=4.0, speed=0.3):
             best = min(best, distance(q, c + 0.5 + 0.4 * sin(phase * TAU + h.xy * TAU)));
         } }
         return vec4f(vec3f(clamp(best, 0.0, 1.0)), 1.0);""",
-        params=dict(scale=scale, phase=_phase(speed)))
+        params=dict(scale=scale, phase=Phase("voronoi", speed)))
 
 
 def osc(freq=4.0, speed=0.2, offset=0.0):
@@ -399,7 +392,7 @@ def osc(freq=4.0, speed=0.2, offset=0.0):
     return Node("""
         let x = p.x * freq * 0.5 - phase;
         return vec4f(0.5 + 0.5 * cos(TAU * (x + offset * vec3f(0.0, 1.0, 2.0))), 1.0);""",
-        params=dict(freq=freq, phase=_phase(speed), offset=offset))
+        params=dict(freq=freq, phase=Phase("osc", speed), offset=offset))
 
 
 def circle(radius=0.5, soft=0.01):
