@@ -21,6 +21,7 @@ class Controls:
 
     def __init__(self):
         self.queue = deque()  # filled from other threads, drained once per frame
+        self.inputs: list[tuple] = []  # everything that came in this frame, for takes
         self.events: list[tuple] = []
         self.held: dict[tuple, float] = {}  # ("key", "q") or ("note", channel, 36) -> velocity
         self.cc: dict[tuple, float] = {}  # (channel, number) -> 0..1
@@ -36,9 +37,10 @@ class Controls:
         self.queue.append((("cc", channel, number), value))
 
     def begin_frame(self):
-        self.events = []
+        self.inputs, self.events = [], []
         while self.queue:
             source, value = self.queue.popleft()
+            self.inputs.append((source, value))
             if source[0] == "cc":
                 self.cc[source[1:]] = self.cc[None, source[2]] = value
                 continue

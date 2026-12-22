@@ -173,6 +173,27 @@ vjam render sketch.py still.png --seconds 3
 If the live window is slow, `--scale 0.5` renders at half resolution, and
 `.buffer(height=360)` does the same for one heavy node.
 
+### Takes
+
+Record a show as you play it, then turn it into a video later, at any size:
+
+```sh
+vjam run show.py --take friday
+vjam render friday.take gig.mp4 --size 3840x2160
+vjam render friday.take fixed.mp4 --with show.py    # Friday's playing, today's code
+```
+
+A take isn't a video. It holds what caused the show: every key, pad, knob and mouse move, the
+sound it heard, and each version of the code you saved. Rendering draws every frame again from
+that, and adds the sound.
+
+- It's written as you play, so a crash costs you about a second. An existing take is never
+  replaced: the next one is `friday-2.take`.
+- Sound takes about 5 MB a minute, and is only recorded if the sketch listens to it.
+- Videos, pictures and fonts aren't copied in, so keep them where they were. A video can be
+  slightly out of step with the original if it stuttered on the night.
+- Rendering runs the code inside, so only open takes from people you trust.
+
 The animations in this README come from `uv run python docs/record.py`, which plays the
 examples with key presses at set times.
 

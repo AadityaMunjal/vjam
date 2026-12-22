@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import random
 import struct
 import subprocess
 import sys
@@ -9,6 +10,8 @@ import time
 import traceback
 import zlib
 from pathlib import Path
+
+import numpy as np
 
 from .controls import Controls, clashes, forget
 from .cues import Sheet, build_sheet
@@ -42,11 +45,16 @@ def out(node):
     sys.exit()
 
 
-def load_sketch(path) -> Node:
-    """Execute a sketch file and return the node it passed to out()."""
+def load_sketch(path, source=None) -> Node:
+    """Execute a sketch file and return the node it passed to out().
+
+    `source` is what to run if it isn't what's in the file now.
+    """
     global _collecting, _folder
     path = Path(path).resolve()
-    code = compile(path.read_text(encoding="utf-8"), str(path), "exec")
+    if source is None:
+        source = path.read_text(encoding="utf-8")
+    code = compile(source, str(path), "exec")
     folder = str(path.parent)
     if folder not in sys.path:
         sys.path.insert(0, folder)
@@ -76,6 +84,35 @@ def _helpers() -> dict[str, str]:
     return found
 
 
+def _sources() -> dict[str, tuple[str, str]]:
+    """The code of each of those modules: name -> (file, source)."""
+    found = {}
+    for name, file in _helpers().items():
+        try:
+            found[name] = file, Path(file).read_text(encoding="utf-8")
+        except (OSError, ValueError):  # just deleted, or not Python source
+            pass
+    return found
+
+
+def load_version(engine, path, source, seed):
+    """Swap a sketch into the engine. If it fails, everything stays as it was.
+
+    The seed makes random choices repeatable, both in the sketch and while it plays.
+    """
+    for name in _helpers():
+        del sys.modules[name]  # so edits to them are picked up too
+    luck = random.getstate(), np.random.get_state()
+    random.seed(seed)
+    np.random.seed(seed)
+    try:
+        engine.load(load_sketch(path, source), phases)
+    except BaseException:
+        random.setstate(luck[0])
+        np.random.set_state(luck[1])
+        raise
+
+
 def _summary(error) -> str:
     """One line saying what went wrong and where in the sketch."""
     if isinstance(error, SyntaxError):
@@ -99,6 +136,8 @@ class Live:
         self.sheet = Sheet()
         self.error: str | None = None  # what's wrong with the newest save, if anything
         self.seen = {self.path: self._stat(self.path)}
+        self.version: tuple = ()  # what's playing: seed, path, source and imported files
+        self.recorder = None  # told about each new version, if there is one
 
     @staticmethod
     def _stat(file):
@@ -110,11 +149,11 @@ class Live:
 
     def load(self) -> bool:
         start = time.perf_counter()
-        for name in _helpers():
-            del sys.modules[name]  # so edits to them are picked up too
         sys.dont_write_bytecode = True  # cached bytecode can miss two quick saves
+        seed = random.SystemRandom().getrandbits(32)
         try:
-            self.engine.load(load_sketch(self.path), phases)
+            source = self.path.read_text(encoding="utf-8")
+            load_version(self.engine, self.path, source, seed)
         except (Exception, SystemExit) as e:
             traceback.print_exc()
             self.error = _summary(e)
@@ -124,6 +163,9 @@ class Live:
                 self.seen.setdefault(file, self._stat(file))
         print(f"vjam: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
         self.error = None
+        self.version = seed, self.path, source, _sources()
+        if self.recorder:
+            self.recorder.code(*self.version)
         self.sheet = build_sheet()
         found = clashes()
         for message in found:
@@ -144,7 +186,7 @@ class Live:
 
 
 def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
-             display=None, presenter=False):
+             display=None, presenter=False, take=None):
     import glfw
     import wgpu
     from rendercanvas.glfw import RenderCanvas, loop
@@ -158,6 +200,14 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
     if not live.load():
         raise SystemExit(1)
 
+    recorder = None
+    if take:
+        from .takes import Recorder
+        try:
+            recorder = live.recorder = Recorder(take, live.version)
+        except OSError as e:
+            raise SystemExit(f"vjam: {e}") from None
+        print(f"vjam: recording {recorder.path}")
     controls = Controls()
     midi = MidiInput(controls)
     canvas = RenderCanvas(size=size, title=f"vjam: {Path(path).name}",
@@ -189,13 +239,17 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             midi.poll()
         controls.begin_frame()
         if engine.program.graph.needs_audio and state["audio"] is None:
-            state["audio"] = LiveInput(device)
+            state["audio"] = LiveInput(device, recorder and recorder.sound)
+            if recorder:
+                recorder.about(rate=state["audio"].analyzer.rate)
         levels = state["audio"].update(dt) if state["audio"] else AudioLevels()
         state["levels"] = levels if engine.program.graph.needs_audio else None
         state["fps"] += (1 / max(dt, 1e-3) - state["fps"]) * 0.05
         w, h = canvas.get_physical_size()
         engine.resize(w * scale, h * scale)
         frame = Frame(state["time"], dt, state["frame"], state["mouse"], levels, controls)
+        if recorder:
+            recorder.frame(now, frame, engine.size, state["audio"] and state["audio"].heard)
         engine.draw(frame, target, fmt)
         if state["save"]:
             state["save"] = False
@@ -314,6 +368,8 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         engine.close()
         if state["audio"]:
             state["audio"].close()
+        if recorder:
+            recorder.close()
 
 
 def frames(path, size, fps, count, audio=None):
@@ -341,7 +397,11 @@ def render(path, output, seconds=None, size=(1280, 720), fps=60, audio=None):
     if seconds is None:
         seconds = source.duration if source else 5.0
     count = max(round(seconds * fps), 1)
-    images = frames(path, size, fps, count, source)
+    encode(frames(path, size, fps, count, source), output, count, size, fps, audio)
+
+
+def encode(images, output, count, size, fps, audio=None):
+    """Write images to .png (the last one) or to a video, along with a sound file."""
     if str(output).lower().endswith(".png"):
         for image in images:
             pass

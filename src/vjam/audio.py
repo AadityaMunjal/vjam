@@ -88,8 +88,10 @@ class Analyzer:
 class LiveInput:
     """Listens to an input device. Falls back to silence if it can't be opened."""
 
-    def __init__(self, device=None):
-        self.ring = np.zeros(WINDOW, np.float32)
+    def __init__(self, device=None, record=None):
+        self.now = np.zeros(WINDOW, np.int16), 0  # the newest samples, and how many so far
+        self.heard = 0  # how many had arrived at the last update
+        self.record = record  # called with each block of samples, for takes
         self.stream = None
         self.name = ""  # empty if nothing could be opened
         self.analyzer = Analyzer(44100)
@@ -108,15 +110,38 @@ class LiveInput:
             print(f"vjam: no audio input ({e}); audio signals will stay at 0", file=sys.stderr)
 
     def _callback(self, data, frames, time_info, status):
+        # 16 bits, which is what takes keep, so a replay hears exactly the same.
+        block = np.round(np.clip(data.mean(axis=1), -1, 1) * 32767).astype(np.int16)
+        ring, count = self.now
         # Replaced in one step, so the drawing thread never sees a half-written ring.
-        self.ring = np.concatenate([self.ring, data.mean(axis=1)])[-WINDOW:]
+        self.now = np.concatenate([ring, block])[-WINDOW:], count + len(block)
+        if self.record:
+            self.record(block)
 
     def update(self, dt) -> AudioLevels:
-        return self.analyzer.process(self.ring, dt)
+        ring, self.heard = self.now
+        return self.analyzer.process(_floats(ring), dt)
 
     def close(self):
         if self.stream:
             self.stream.close()
+
+
+def _floats(samples) -> np.ndarray:
+    return samples.astype(np.float32) / 32767
+
+
+class Tape:
+    """What a LiveInput heard, played back to the same analysis."""
+
+    def __init__(self, samples, rate):
+        self.samples = np.concatenate([np.zeros(WINDOW, np.int16), samples])
+        self.analyzer = Analyzer(rate)
+
+    def at(self, heard, dt) -> AudioLevels:
+        """The levels as they were after `heard` samples."""
+        chunk = self.samples[heard:heard + WINDOW]
+        return self.analyzer.process(_floats(np.pad(chunk, (0, WINDOW - len(chunk)))), dt)
 
 
 class FileInput:

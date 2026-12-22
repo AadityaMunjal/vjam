@@ -2,6 +2,7 @@
 __pycache__/
 .pytest_cache/
 *.mp4
+*.take
 /screenshot-*.png
 
 # Personal

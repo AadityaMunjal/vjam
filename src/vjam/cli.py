@@ -50,14 +50,18 @@ def main(argv=None):
                      help="also open a window with your scenes and controls (cmd+P); "
                           "comes with --display 2 and up")
     run.add_argument("--seconds", type=float, help="close after this long")
+    run.add_argument("--take", metavar="NAME", help="record the show to NAME.take, sound included, "
+                     "so `vjam render` can draw it again")
 
-    ren = sub.add_parser("render", help="save a sketch as a video or .png")
-    ren.add_argument("sketch", type=Path)
+    ren = sub.add_parser("render", help="save a sketch or a take as a video or .png")
+    ren.add_argument("sketch", type=Path, help="a sketch, or a .take recorded with `vjam run --take`")
     ren.add_argument("output", type=Path)
-    ren.add_argument("--seconds", type=float, help="default: 5, or the length of --audio")
-    ren.add_argument("--size", type=_size, default=(1280, 720))
+    ren.add_argument("--seconds", type=float, help="default: 5, or the length of --audio or the take")
+    ren.add_argument("--size", type=_size, help="default: 1280x720, or the size of the take")
     ren.add_argument("--fps", type=int, default=60)
     ren.add_argument("--audio", type=Path, help="song to react to and include")
+    ren.add_argument("--with", dest="new_code", type=Path, metavar="SKETCH",
+                     help="for a take: play this sketch instead of the recorded code")
 
     sub.add_parser("devices", help="list audio devices")
     sub.add_parser("midi", help="print MIDI messages, to find note and knob numbers")
@@ -77,7 +81,21 @@ def main(argv=None):
     if args.command == "run":
         device = int(args.device) if args.device and args.device.isdigit() else args.device
         runner.run_live(args.sketch, args.size, args.scale, device, args.fullscreen, args.seconds,
-                        args.display, args.presenter)
+                        args.display, args.presenter, args.take)
+        return
+    if args.sketch.suffix == ".take":
+        from .takes import render_take
+        if args.audio:
+            sys.exit("vjam: a take already has its sound, so --audio can't be used with one")
+        if args.new_code and not args.new_code.is_file():
+            sys.exit(f"vjam: no such sketch: {args.new_code}")
+        try:
+            render_take(args.sketch, args.output, args.seconds, args.size, args.fps, args.new_code)
+        except ValueError as e:
+            sys.exit(f"vjam: {e}")
     else:
-        runner.render(args.sketch, args.output, args.seconds, args.size, args.fps, args.audio)
-        print(f"vjam: wrote {args.output}")
+        if args.new_code:
+            sys.exit("vjam: --with only works with a .take")
+        runner.render(args.sketch, args.output, args.seconds, args.size or (1280, 720), args.fps,
+                      args.audio)
+    print(f"vjam: wrote {args.output}")
