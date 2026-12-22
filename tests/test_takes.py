@@ -52,9 +52,10 @@ class Gig:
         dt = min(dt, 0.1)
         self.time += dt
         self.n += 1
+        self.live.finish()
         if save:
             self.write(*save)
-            self.live.load()
+            self.live.load(wait=False)
         self.controls.begin_frame()
         levels = self.audio.update(dt) if self.audio else AudioLevels()
         frame = Frame(self.time, dt, self.n, self.mouse, levels, self.controls)
@@ -92,12 +93,15 @@ out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
         gig.mouse = (luck.uniform(-1, 1), 0.0, 0.0)
         if i % 7 == 0:
             gig.controls.knob(1, 21, luck.random())
+        if i == 64:
+            gig.live.wait()  # so that it surely arrives in time to be compared
         if i == 70:
             stage = next(p.scenes for p in engine.program.graph.passes if p.scenes)
             gig.controls.press(("scene", stage.name, 1))  # clicked in the presenter view
         gig.frame(*keys.get(i, []), dt=0.4 if i == 45 else luck.uniform(0.01, 0.03),
                   save=saves.get(i), sound=wave[i, :luck.randrange(300, 700)] * (i % 20 < 5))
     path = gig.end()
+    assert len(Take(path).versions()) == 3  # the broken one and the one replaced don't count
     for file in (gig.sketch, helper):
         file.write_text("raise Exception('this has moved on since the show')")
 

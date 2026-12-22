@@ -138,6 +138,17 @@ def test_a_burst_of_saves_stays_cheap(show):
         assert len(show.engine.leaving) <= 2
 
 
+def test_quick_edits_share_their_textures(show):
+    show.swap(vj.noise().feedback(), 5)
+    show.play()
+    surface = show.engine.program.surface
+    for i in range(20):
+        show.swap(vj.noise(scale=i).feedback(), 5)
+        assert show.engine.program.surface is surface
+        before = show.engine.program.glide[0]
+        assert before.surface is None  # nothing full-size is kept for each step
+
+
 def test_an_unchanged_save_changes_nothing(show):
     code = "landing(1)\nout(noise(speed=0.5).feedback().rotate(speed=0.1))"
     show.save(code)

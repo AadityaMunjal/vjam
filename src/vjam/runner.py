@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import zlib
@@ -75,11 +77,12 @@ def load_sketch(path, source=None) -> Node:
 
 def _helpers() -> dict[str, str]:
     """Modules the sketch imported from its own folder: name -> file."""
-    found = {}
+    # Compared as text, since there are over a thousand modules and this runs during the show.
+    found, folder = {}, os.path.join(_folder, "")
     for name, module in list(sys.modules.items()):
         file = getattr(module, "__file__", None)
-        if (file and name != "__main__" and name.split(".")[0] != "vjam"
-                and "site-packages" not in file and Path(file).is_relative_to(_folder)):
+        if (file and file.startswith(folder) and name != "__main__"
+                and name.split(".")[0] != "vjam" and "site-packages" not in file):
             found[name] = file
     return found
 
@@ -95,29 +98,62 @@ def _sources() -> dict[str, tuple[str, str]]:
     return found
 
 
-def load_version(engine, path, source, seed):
-    """Swap a sketch into the engine. If it fails, everything stays as it was.
+def _luck():
+    return random.getstate(), np.random.get_state()
+
+
+def _set_luck(luck):
+    random.setstate(luck[0])
+    np.random.set_state(luck[1])
+
+
+class Version:
+    """A sketch that has been run, but isn't playing yet.
 
     The seed makes random choices repeatable, both in the sketch and while it plays.
     """
-    for name in _helpers():
-        del sys.modules[name]  # so edits to them are picked up too
-    luck = random.getstate(), np.random.get_state()
-    random.seed(seed)
-    np.random.seed(seed)
-    try:
-        root = load_sketch(path, source)
-        engine.load(root, phases, landings[-1] if landings else None)
-    except BaseException:
-        random.setstate(luck[0])
-        np.random.set_state(luck[1])
-        raise
+
+    def __init__(self, path, source, seed):
+        for name in _helpers():
+            del sys.modules[name]  # so edits to them are picked up too
+        before = _luck()
+        random.seed(seed)
+        np.random.seed(seed)
+        try:
+            self.root = load_sketch(path, source)
+            self.luck = _luck()  # where to go on from once it plays
+        finally:
+            _set_luck(before)  # the version on screen is still using it
+        self.phases, self.landing = list(phases), landings[-1] if landings else None
+        self.code = seed, path, source, _sources()  # what a take keeps
+        self.thread: threading.Thread | None = None  # compiling its shaders
+        self.problem: Exception | None = None  # why they wouldn't
+
+    def compile(self, engine, passes):
+        def work():
+            try:
+                for p in passes:
+                    engine.pipeline(p)
+            except Exception as e:
+                self.problem = e
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+    def play(self, engine):
+        """Swap it into the engine. If that fails, everything stays as it was."""
+        if self.problem:
+            raise self.problem
+        engine.load(self.root, self.phases, self.landing)
+        _set_luck(self.luck)
 
 
 def _summary(error) -> str:
     """One line saying what went wrong and where in the sketch."""
     if isinstance(error, SyntaxError):
         return f"{error.msg} ({Path(error.filename or '').name} line {error.lineno})"
+    shader = re.search(r"Shader .*?error: (.+)\n.*\n.*\n *\d+ │ *(.+)", str(error))
+    if shader:
+        return f"{shader[1]}, in the shader line: {shader[2]}"
     where = [f for f in traceback.extract_tb(error.__traceback__)
              if Path(f.filename).is_relative_to(_folder)]
     text = (str(error).strip().splitlines() or [type(error).__name__])[0]
@@ -127,7 +163,8 @@ def _summary(error) -> str:
 class Live:
     """Reloads a sketch whenever it or a file it imports changes.
 
-    If the new version is broken, the last one that worked keeps playing.
+    If the new version is broken, the last one that worked keeps playing. It also does while
+    new shaders compile, since that takes long enough to see.
     """
 
     def __init__(self, path, engine):
@@ -137,6 +174,8 @@ class Live:
         self.sheet = Sheet()
         self.error: str | None = None  # what's wrong with the newest save, if anything
         self.seen = {self.path: self._stat(self.path)}
+        self.saves = 0
+        self.pending: Version | None = None  # waiting for its shaders
         self.version: tuple = ()  # what's playing: seed, path, source and imported files
         self.recorder = None  # told about each new version, if there is one
 
@@ -148,33 +187,71 @@ class Live:
         except OSError:  # some editors briefly remove the file while saving
             return None
 
-    def load(self) -> bool:
+    def load(self, wait=True) -> bool:
+        """Run the sketch and swap it in. False if it's broken.
+
+        Without `wait`, it may have to compile first, and finish() swaps it in after that.
+        """
+        self.saves += 1
         start = time.perf_counter()
         sys.dont_write_bytecode = True  # cached bytecode can miss two quick saves
         seed = random.SystemRandom().getrandbits(32)
         try:
-            source = self.path.read_text(encoding="utf-8")
-            load_version(self.engine, self.path, source, seed)
+            version = Version(self.path, self.path.read_text(encoding="utf-8"), seed)
+            version.start, version.number = start, self.saves
+            version.sheet, version.clashes = build_sheet(), clashes()
+            missing = [] if wait else self.engine.missing(version.root)
         except (Exception, SystemExit) as e:
-            traceback.print_exc()
-            self.error = _summary(e)
-            return False
+            return self._failed(e)
         finally:
             for file in map(Path, _helpers().values()):
                 self.seen.setdefault(file, self._stat(file))
-        print(f"vjam: loaded {self.path.name} in {(time.perf_counter() - start) * 1000:.0f} ms")
-        self.error = None
-        self.version = seed, self.path, source, _sources()
+        self.pending = None  # overtaken, if there was one
+        if not missing:
+            return self._swap(version)
+        self.pending = version
+        version.compile(self.engine, missing)
+        return True
+
+    def _failed(self, error) -> bool:
+        traceback.print_exception(error)
+        self.error = _summary(error)
+        return False
+
+    def _swap(self, version) -> bool:
+        try:
+            version.play(self.engine)
+        except Exception as e:
+            return self._failed(e)
+        print(f"vjam: loaded {self.path.name} in "
+              f"{(time.perf_counter() - version.start) * 1000:.0f} ms")
+        if version.number == self.saves:  # a newer save may be broken
+            self.error = None
+        self.version, self.sheet = version.code, version.sheet
         if self.recorder:
             self.recorder.code(*self.version)
-        self.sheet = build_sheet()
-        found = clashes()
-        for message in found:
+        for message in version.clashes:
             if message not in self.warned:  # once, not on every save
                 print(f"vjam: key {message}. If that's on purpose, use shared=True",
                       file=sys.stderr)
-        self.warned = found
+        self.warned = version.clashes
         return True
+
+    def finish(self):
+        """Swap in a version whose shaders are ready. Cheap enough to call every frame."""
+        if self.pending and not self.pending.thread.is_alive():
+            version, self.pending = self.pending, None
+            if not self._swap(version):
+                self._still_showing()
+
+    def wait(self):
+        """Until any shaders have compiled."""
+        if self.pending:
+            self.pending.thread.join()
+
+    @staticmethod
+    def _still_showing():
+        print("vjam: still showing the last working version", file=sys.stderr)
 
     def poll(self):
         # Noted before loading, so a save that lands during a load isn't missed.
@@ -182,8 +259,8 @@ class Live:
         if now == self.seen or now[self.path] is None:
             return
         self.seen = now
-        if not self.load():
-            print("vjam: still showing the last working version", file=sys.stderr)
+        if not self.load(wait=False):
+            self._still_showing()
 
 
 def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
@@ -234,6 +311,7 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         state["time"] += dt
         state["frame"] += 1
         engine.previewing = bool(state["desk"]) and not state["desk"].get_closed()
+        live.finish()
         if now - state["polled"] > 0.1:
             state["polled"] = now
             live.poll()
@@ -366,6 +444,7 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         loop.run()
     finally:
         midi.close()
+        live.wait()
         engine.close()
         if state["audio"]:
             state["audio"].close()

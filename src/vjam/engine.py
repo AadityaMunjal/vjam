@@ -9,7 +9,7 @@ import numpy as np
 import wgpu
 
 from .audio import AudioLevels
-from .compiler import PARAM_OFFSET, UNIFORM_VEC4S, Graph, compile_graph
+from .compiler import PARAM_OFFSET, UNIFORM_VEC4S, Graph, Pass, compile_graph
 from .controls import Controls
 from .landing import Landing
 from .signals import Phase, Signal, carry_on
@@ -58,8 +58,7 @@ class Program:
 
     def __init__(self, engine: "Engine", root):
         self.graph: Graph = compile_graph(root)
-        self.steps = [engine.pipeline(p.source, 2 if p.scenes else len(p.reads))
-                      for p in self.graph.passes]
+        self.steps = [engine.pipeline(p) for p in self.graph.passes]
         self.values = [0.0 if isinstance(v, Signal) else float(v) for v in self.graph.params]
         self.signals = [(i, v) for i, v in enumerate(self.graph.params) if isinstance(v, Signal)]
         self.media: list[MediaSlot] = []  # one per graph.media
@@ -183,8 +182,14 @@ class Engine:
         self.mixed = None  # for picture()
 
     # ---- building ----
-    def pipeline(self, source, n_textures):
+    def missing(self, root) -> list[Pass]:
+        """What pipeline() would have to compile for a graph, at around 0.1 s each."""
+        return [p for p in compile_graph(root).passes if p.source not in self.pipelines]
+
+    def pipeline(self, p: Pass):
+        """The compiled shader for a pass. Safe to call on another thread, to have it ready."""
         # Keyed by source, so reloading a sketch only recompiles the shaders that changed.
+        source, n_textures = p.source, 2 if p.scenes else len(p.reads)
         if source not in self.pipelines:
             stage = wgpu.ShaderStage.FRAGMENT
             entries = [{"binding": 0, "visibility": stage, "buffer": {"type": "uniform"}},
@@ -237,8 +242,11 @@ class Engine:
                 if slot not in reused:
                     slot.player.close()
             raise
-        new.surface = Surface(self, new.graph, self.size, self.uniforms, now and now.surface,
-                              share=now in leaving)
+        if gliding:  # the same textures will do, and a run of quick edits would add up
+            new.surface, now.surface = now.surface, None
+        else:
+            new.surface = Surface(self, new.graph, self.size, self.uniforms, now and now.surface,
+                                  share=now in leaving)
         self.program, self.leaving = new, leaving
         if now:
             now.previews = None

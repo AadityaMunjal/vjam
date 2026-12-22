@@ -30,6 +30,7 @@ It needs a GPU (Metal, Vulkan or DirectX), and has only been tested on macOS so 
 
 Python only describes the picture. It is compiled to shaders that run on the GPU.
 If a save has a mistake in it, the error is printed and the last working version keeps playing.
+It also keeps playing while a new version compiles, so saving doesn't freeze the picture.
 
 Shortcuts use cmd or ctrl, so every plain key is free to play: `cmd+F` fullscreen,
 `cmd+P` presenter view, `cmd+S` screenshot, `cmd+Q` quit.

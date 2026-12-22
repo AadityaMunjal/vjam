@@ -25,7 +25,7 @@ import numpy as np
 from .audio import AudioLevels, Tape
 from .controls import Controls
 from .engine import Engine, Frame
-from .runner import encode, load_version
+from .runner import Version, encode
 
 FORMAT = 1
 TABLES = """
@@ -214,7 +214,7 @@ def replay(take: Take, size, sketch=None):
         for n, now, dt, mouse, heard, inputs in take.frames():
             while versions and versions[0][0] <= n:
                 _, seed, path, source, helpers.files = versions.pop(0)
-                load_version(engine, path, source, seed)
+                Version(path, source, seed).play(engine)
             if heard is not None and tape is None:
                 tape = Tape(take.sound(), take.about["rate"])
             controls.queue.extend(inputs)
