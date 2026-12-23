@@ -41,6 +41,8 @@ class Cue:
         value = controls.memory.get(name, (None,))[0]
         if name[0] == "toggle":
             return bool(value)
+        if name[0] == "keep":
+            return len(value.layers) if value else 0
         return value == index if name[0] == "radio" else value
 
 

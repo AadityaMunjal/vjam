@@ -76,6 +76,7 @@ import random
 import numpy as np
 import gig_shapes
 beat = tempo(120, tap="space")
+keep(beat, "enter", beats=1)
 stage = scenes({"1": gig_shapes.dot, "2": noise(speed=audio.bass) * np.random.rand(),
                 key("3") | note(38): spectrum()}, fade=0.2)
 show = feedback(stage + color("red") * key("j").hit(), zoom=1.05, hue=0.02)
@@ -83,7 +84,7 @@ show = show.rotate(speed=SPEED).move(mouse.x * 0.2, beat.pulse * 0.2) + waveform
 out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
 """ + landing
     gig = Gig(tmp_path, engine, sketch.replace("SPEED", "0.3"), sound=True)
-    keys = {5: ["j"], 12: ["2"], 20: ["space"], 35: ["space", "j"], 50: ["1"], 61: ["0"], 80: ["3"]}
+    keys = {5: ["j"], 12: ["2"], 20: ["space"], 35: ["space", "j"], 47: ["enter"], 50: ["1"], 61: ["0"], 80: ["3"]}
     saves = {30: (gig.sketch, sketch.replace("SPEED", "0.5")),
              40: (gig.sketch, "import random; random.random(); out(nope())"),
              55: (helper, "dot = rect(0.5, 0.5).move(rand(-0.5, 0.5, rate=20))"),
@@ -100,6 +101,7 @@ out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
             gig.controls.press(("scene", stage.name, 1))  # clicked in the presenter view
         gig.frame(*keys.get(i, []), dt=0.4 if i == 45 else luck.uniform(0.01, 0.03),
                   save=saves.get(i), sound=wave[i, :luck.randrange(300, 700)] * (i % 20 < 5))
+    assert gig.controls.memory["keep", "key:enter"][0].layers  # something was looping
     path = gig.end()
     assert len(Take(path).versions()) == 3  # the broken one and the one replaced don't count
     for file in (gig.sketch, helper):

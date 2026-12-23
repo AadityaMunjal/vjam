@@ -96,6 +96,23 @@ what's on screen.
 The `now` key finishes it at once, and `landing(3)` takes three seconds instead of counting bars.
 The version you save decides how it arrives, so take the line out for a hard cut.
 
+### Keeping what you just played
+
+`keep()` is a loop pedal that works backwards. Play something good, tap the key, and the last
+four beats repeat:
+
+```python
+beat = tempo(120, tap="space")
+keep(beat, "l", beats=4)
+```
+
+Tap it again to add what you've played since, and hold it to clear everything. You can tap up to
+three quarters of a beat late and still catch the whole phrase. Loops follow the tempo and carry
+on through a save.
+
+Only what fades or lets go by itself repeats: hits, held keys and `.rise()`. Scenes, toggles,
+counters and knobs never do, so a loop doesn't undo what you do next.
+
 ### Presenter view
 
 Press `cmd+P`, or start with `--presenter`. It opens by itself with `--display 2`, so the show is
@@ -125,14 +142,15 @@ scenes({"1": video("a.mp4").label("star loop")})
 | `counter("right", "left")` | counts up and down; takes `reset`, `low` and `high` |
 | `radio("a", "s", off=True)` | which was pressed last: 1, 2... or 0 for off |
 | `tempo(120, tap="space")` | `.pulse` `.phase` `.bar` `.beats` `.bpm` |
+| `keep(beat, "l", beats=4)` | loops the hits and holds you just played; hold to clear |
 | `rand(lo, hi, rate)` | jumps to a new random value |
 
 - Shift makes a different key: `key("shift+0")`.
 - You get a warning when one key is used for two things in different places. If you meant it,
   say so with `key("0", shared=True)`.
 - Only the scene on screen is drawn, so a set can have as many as you like.
-- Saving keeps your scene, toggles, knobs, tempo and video position. Anything moving carries on
-  from where it is, even if you change its speed.
+- Saving keeps your scene, toggles, knobs, loops, tempo and video position. Anything moving
+  carries on from where it is, even if you change its speed.
 - Run `vjam midi` and hit things to find their numbers. Controllers can be plugged in or
   swapped while running.
 - `vjam run show.py --display 2` goes fullscreen on a projector.

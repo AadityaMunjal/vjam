@@ -215,6 +215,8 @@ class Presenter:
             words = cue.action
             if value is True or value is False:
                 words = "on" if value else cue.action
+            elif value and cue.state[0][0] == "keep":
+                words, engaged = "hold to clear", True
             length = 0
             if value is not None and not isinstance(value, bool):
                 length = ui.text(status_at, y + 1, f"{value:g}", 13, TEXT, bold=True,

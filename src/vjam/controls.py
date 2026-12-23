@@ -96,11 +96,33 @@ class Use:
 declared: list[Origin] = []  # every place that names a key, note or knob
 used: list[Use] = []
 tempos: dict[tuple, float] = {}  # name in Controls.memory -> bpm in the sketch
-
 landings: list = []  # the last one is how this version arrives
 
 
+class Loops:
+    """The keep()s in one version of a sketch, and the keys they can repeat."""
+
+    def __init__(self):
+        self.keeps: list = []
+        self.repeatable: dict = {}  # name -> matches, for keys used as hits, holds or builds
+
+    def repeats(self, source) -> bool:
+        return (any(matches(source) for matches in self.repeatable.values())
+                and not any(k.trigger.matches(source) for k in self.keeps))
+
+    def playing(self, trigger, ctx) -> tuple[list[float], list[float]]:
+        """Velocities of a trigger's repeated presses in this frame, and of repeated holds."""
+        pedals = [k.step(ctx) for k in self.keeps]
+        return tuple([v for p in pedals for source, v in getattr(p, kind)
+                      if trigger.matches(source)] for kind in ("fired", "ringing"))
+
+
+loops = Loops()  # each version has its own, since the last one may still be fading out
+
+
 def forget():
+    global loops
+    loops = Loops()
     for found in (declared, used, tempos, phases, landings):
         found.clear()
 
@@ -131,6 +153,7 @@ class Trigger(Signal):
         self.name = name
         self.matches = matches
         self.origins = tuple(origins)
+        self.loops = loops
         super().__init__(self._held)
 
     def used_for(self, use, action=None, state=None):
@@ -140,12 +163,15 @@ class Trigger(Signal):
         return self
 
     def _held(self, ctx):
+        self.loops.repeatable[self.name] = self.matches
         held = [v for s, v in ctx.controls.held.items() if self.matches(s)]
+        fired, ringing = self.loops.playing(self, ctx)
         # Include presses, so a tap shorter than one frame still shows.
-        return max([*held, *self.presses(ctx)], default=0.0)
+        return max([*held, *self.presses(ctx), *fired, *ringing], default=0.0)
 
     def presses(self, ctx) -> list[float]:
-        """Velocity of each press since the last frame."""
+        """Velocity of each press since the last frame. Leaves out what keep() repeats, since
+        that must only reach things that fade by themselves."""
         return [v for s, v in ctx.controls.events if self.matches(s)]
 
     def __or__(self, other):
@@ -158,17 +184,19 @@ class Trigger(Signal):
     def hit(self, decay=0.3):
         """Jump to 1 (or the velocity) when pressed, then fade out over `decay` seconds."""
         self.used_for("hit", "hit")
+        self.loops.repeatable[self.name] = self.matches
         level = [0.0]
 
         def step(c):
             level[0] *= math.exp(-3 * c.dt / max(decay, 1e-6))
-            level[0] = max([level[0], *self.presses(c)])
+            level[0] = max([level[0], *self.presses(c), *self.loops.playing(self, c)[0]])
             return level[0]
         return Signal(step)
 
     def rise(self, seconds=1.0, start=0.0):
         """Climb from `start` to 1 while held, for effects that build. 0 when let go."""
         self.used_for("rise", "hold to build")
+        self.loops.repeatable[self.name] = self.matches
         level = [0.0]
 
         def step(c):

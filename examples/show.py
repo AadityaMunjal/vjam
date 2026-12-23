@@ -2,6 +2,7 @@
 
   1 2 3      scenes (left/right steps through them)
   j k        flash white, flash colour
+  l          loop the last four beats of flashes and glitches (again to add, hold to clear)
   space      tap along with the music to set the tempo
   q          glitch while held
   w          words on/off
@@ -12,6 +13,7 @@ and put the numbers it prints below.
 from vjam import *
 
 beat = tempo(120, tap=key("space") | note(40))
+keep(beat, key("l") | note(41), beats=4)
 flash = (key("j") | note(36)).hit(0.4)
 colour = (key("k") | note(37)).hit(0.6)
 glitch = key("q") | note(38)
