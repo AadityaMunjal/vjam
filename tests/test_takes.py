@@ -79,7 +79,8 @@ beat = tempo(120, tap="space")
 keep(beat, "enter", beats=1)
 stage = scenes({"1": gig_shapes.dot, "2": noise(speed=audio.bass) * np.random.rand(),
                 key("3") | note(38): spectrum()}, fade=0.2)
-show = feedback(stage + color("red") * key("j").hit(), zoom=1.05, hue=0.02)
+red = key("j").hit() + key("f", player=2).hit()
+show = feedback(stage + color("red") * red, zoom=1.05, hue=0.02)
 show = show.rotate(speed=SPEED).move(mouse.x * 0.2, beat.pulse * 0.2) + waveform()
 out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
 """ + landing
@@ -99,6 +100,8 @@ out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
         if i == 70:
             stage = next(p.scenes for p in engine.program.graph.passes if p.scenes)
             gig.controls.press(("scene", stage.name, 1))  # clicked in the presenter view
+        if i in (25, 77):
+            gig.controls.press(("key", 2, "f"))  # a friend is playing too
         gig.frame(*keys.get(i, []), dt=0.4 if i == 45 else luck.uniform(0.01, 0.03),
                   save=saves.get(i), sound=wave[i, :luck.randrange(300, 700)] * (i % 20 < 5))
     assert gig.controls.memory["keep", "key:enter"][0].layers  # something was looping

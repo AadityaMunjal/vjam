@@ -23,7 +23,8 @@ class Controls:
         self.queue = deque()  # filled from other threads, drained once per frame
         self.inputs: list[tuple] = []  # everything that came in this frame, for takes
         self.events: list[tuple] = []
-        self.held: dict[tuple, float] = {}  # ("key", "q") or ("note", channel, 36) -> velocity
+        # ("key", "q"), or ("key", 2, "q") from player 2, or ("note", channel, 36) -> velocity
+        self.held: dict[tuple, float] = {}
         self.cc: dict[tuple, float] = {}  # (channel, number) -> 0..1
         self.memory: dict = {}
 
@@ -64,7 +65,7 @@ class Origin:
 
     def __init__(self, label, source, shared=False, title=None, start=0.0):
         self.label = label  # how to show it, like "0" or "note 36"
-        self.source = source  # (kind, channel or None, name)
+        self.source = source  # (kind, channel or None, name). For keys, channel is the player
         self.shared = shared
         self.title = title  # what it does, in the user's words
         self.start = start  # knobs only
@@ -225,18 +226,31 @@ def key_name(name) -> str:
     return _KEYS.get(name, name)
 
 
-def key(name, title=None, shared=False) -> Trigger:
+def channel_of(source) -> int:
+    """The MIDI channel of something pressed, or which player pressed the key."""
+    return source[1] if len(source) == 3 else 1
+
+
+def key(name, title=None, shared=False, player=None) -> Trigger:
     """A keyboard key: "q", "1", "space", "left", "enter", "shift+q"...
 
     Shift makes it a different key: "q" ignores shift+Q. `title` is what the presenter
     view says it does. Set `shared` when a key is meant to do two things, to skip the warning.
+    With friends playing too, anyone can press it unless `player` says who: 1 is you, 2 the
+    first friend to join.
     """
     if not isinstance(name, (str, int)) or name == "":
         raise TypeError(f"key() needs a key name, got {name!r}")
-    source = ("key", key_name(name))
-    origin = Origin(source[1], ("key", None, source[1]), shared, title)
+    if player is not None and (isinstance(player, bool) or not isinstance(player, int)
+                               or player < 1):
+        raise ValueError(f"player must be a number from 1, not {player!r}")
+    name = key_name(name)
+    origin = Origin(name if player in (None, 1) else f"p{player} {name}", ("key", player, name),
+                    shared, title)
     declared.append(origin)
-    return Trigger(f"key:{source[1]}", lambda s: s == source, [origin])
+    return Trigger(f"key:{name}" if player is None else f"key:{player}:{name}",
+                   lambda s: s[0] == "key" and s[-1] == name and player in (None, channel_of(s)),
+                   [origin])
 
 
 def note(number, title=None, channel=None, shared=False) -> Trigger:

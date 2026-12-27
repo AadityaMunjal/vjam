@@ -5,6 +5,7 @@ It only reads the show's state. Clicking something here queues the same press as
 from __future__ import annotations
 
 import math
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -38,6 +39,7 @@ class Status:
     midi: list[str] = field(default_factory=list)
     midi_last: tuple | None = None
     typing: bool = True  # whether one of our windows has the keyboard
+    friends: tuple | None = None  # (how many are playing, the address to join at)
 
 
 class Presenter:
@@ -92,7 +94,12 @@ class Presenter:
 
     def _header(self, s: Status, edge, width) -> float:
         ui = self.ui
-        ui.text(edge, 14, s.title, 15, TEXT, bold=True)
+        after = edge + ui.text(edge, 14, s.title, 15, TEXT, bold=True) + 24
+        if s.friends:
+            count, address = s.friends
+            who = "Friends join at" if not count else (
+                f"{count} friend{'s' * (count > 1)} playing. Others join at")
+            ui.text(after, 15, f"{who} {address}", 13, ON if count else TEXT)
         clock = f"{int(s.time // 3600)}:{int(s.time // 60 % 60):02}:{int(s.time % 60):02}"
         w, h = self.engine.size
         ui.text(width - edge, 15, f"{clock}     {s.fps:.0f} fps     {w} × {h}", 13,
@@ -197,13 +204,12 @@ class Presenter:
 
     def _cue(self, cue, x, y, w, step, names_at):
         ui, c = self.ui, self.controls
-        pressed, value = cue.pressed(c), cue.value(c)
+        words, value, lit = cue.status(c)
         at = x
         for label in cue.keys:
-            at += self._cap(at, y, label, pressed) + 4
+            at += self._cap(at, y, label, cue.pressed(c)) + 4
         names = max(x + names_at, at + 6)
         status_at = x + w
-        engaged = value is True or pressed
         if cue.is_knob:
             bar = w * 0.36
             ui.rect(status_at - bar, y + 6, bar, 8, LINE, 4)
@@ -212,21 +218,17 @@ class Presenter:
             self.spots.append((status_at - bar, y, bar, step, None, (channel, number)))
             length = bar
         else:
-            words = cue.action
-            if value is True or value is False:
-                words = "on" if value else cue.action
-            elif value and cue.state[0][0] == "keep":
-                words, engaged = "hold to clear", True
             length = 0
-            if value is not None and not isinstance(value, bool):
+            if value is not None:
                 length = ui.text(status_at, y + 1, f"{value:g}", 13, TEXT, bold=True,
                                  align="right") + 10
-            length += ui.text(status_at - length, y + 2, words, 12, ON if engaged else DIM,
+            length += ui.text(status_at - length, y + 2, words, 12, ON if lit else DIM,
                               align="right")
             kind, channel, name = cue.sources[0]
-            source = (kind, name) if kind == "key" else (kind, channel or 1, name)
+            source = (kind, name) if kind == "key" and channel in (None, 1) else (
+                kind, channel or 1, name)
             self.spots.append((x - 6, y - 3, w + 12, step, source, None))
-        ui.text(names, y + 1, cue.what or "unnamed", 13, TEXT if engaged or not cue.is_knob
+        ui.text(names, y + 1, cue.what or "unnamed", 13, TEXT if lit or not cue.is_knob
                 else DIM, width=max(status_at - length - 12 - names, 20))
 
     def _footer(self, s: Status, x, y, w, h):
@@ -309,6 +311,8 @@ class Presenter:
 
 
 def _key_text(label) -> str:
+    if player := re.fullmatch(r"p(\d+) (.+)", label):
+        return f"P{player[1]} {_key_text(player[2])}"
     parts = label.split("+") if len(label) > 1 else [label]
     parts = ["⇧" if p == "shift" else _SIGNS.get(p, p) for p in parts]
     return "".join(p.upper() if len(p) == 1 else p for p in parts)

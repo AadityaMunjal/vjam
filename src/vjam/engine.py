@@ -468,13 +468,21 @@ class Engine:
 
     def capture(self) -> np.ndarray:
         """The frame that was last drawn."""
-        w, h = self.program.surface.size
+        return self.develop(self.photo(self.program.surface.size))
+
+    def photo(self, size):
+        """What the audience sees now, as a texture that nothing else will draw into."""
         tex = self.device.create_texture(
-            size=(w, h, 1), format="rgba8unorm",
+            size=(*size, 1), format="rgba8unorm",
             usage=wgpu.TextureUsage.RENDER_ATTACHMENT | wgpu.TextureUsage.COPY_SRC)
         encoder = self.device.create_command_encoder()
         self._copy(encoder, tex.create_view(), "rgba8unorm")
         self.device.queue.submit([encoder.finish()])
+        return tex
+
+    def develop(self, tex) -> np.ndarray:
+        """Read a photo's pixels. It waits for the GPU, but any thread can do it."""
+        w, h = tex.size[:2]
         data = self.device.queue.read_texture(
             {"texture": tex}, {"bytes_per_row": w * 4, "rows_per_image": h}, (w, h, 1))
         return np.frombuffer(data, np.uint8).reshape(h, w, 4)

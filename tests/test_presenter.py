@@ -63,6 +63,25 @@ def test_shows_hidden_scenes_and_switches_by_click(tmp_path):
     assert desk.engine.capture()[18, 32, :3].tolist() == [0, 255, 0]
 
 
+def test_player_labels():
+    assert (_key_text("p2 j"), _key_text("p3 left"), _key_text("p")) == ("P2 J", "P3 ←", "P")
+
+
+def test_another_players_key(tmp_path):
+    desk = Desk(tmp_path, """from vjam import *
+theirs = key("j", player=2) * 1
+mine = key("j", player=1) * 1
+out(solid(theirs, mine))""")
+    desk.frame(friends=(1, "192.168.1.5:8765/fish"))
+    assert [c.keys for c in desk.live.sheet.cues] == [["p2 j"], ["j"]]
+    for cue, source in zip(desk.live.sheet.cues, (("key", 2, "j"), ("key", "j"))):
+        x, y, w, h, *_ = desk.spot(lambda s: s[4] == source)
+        desk.view.pointer("pointer_down", x + w / 2, y + h / 2)
+        desk.frame(friends=(0, "192.168.1.5:8765/fish"))
+        assert [c for c in desk.live.sheet.cues if c.pressed(desk.controls)] == [cue]
+        desk.view.pointer("pointer_up", x + w / 2, y + h / 2)
+
+
 def test_click_a_control_and_drag_a_knob(tmp_path):
     desk = Desk(tmp_path)
     desk.frame()

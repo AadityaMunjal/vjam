@@ -5,7 +5,7 @@ import ast
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .controls import Origin, declared, tempos, used
+from .controls import Origin, channel_of, declared, tempos, used
 
 # Calls that shape a control rather than being the thing it controls.
 _SHAPING = {"key", "note", "cc", "hit", "toggle", "rise", "counter", "radio", "range", "smooth",
@@ -45,12 +45,21 @@ class Cue:
             return len(value.layers) if value else 0
         return value == index if name[0] == "radio" else value
 
+    def status(self, controls) -> tuple:
+        """What to say about it: (words, a number or None, whether it's lit)."""
+        value = self.value(controls)
+        if value is None or isinstance(value, bool):
+            return "on" if value else self.action, None, bool(value) or self.pressed(controls)
+        if self.state and self.state[0][0] == "keep":
+            return ("hold to clear", value, True) if value else (
+                self.action, None, self.pressed(controls))
+        return self.action, value, self.pressed(controls)
+
 
 def matches(declared_source, pressed) -> bool:
-    """Whether a pressed ("key", name) or ("note", channel, number) is this control."""
+    """Whether a pressed key or note is this control. See Controls.held for how those look."""
     kind, channel, name = declared_source
-    return pressed[0] == kind and pressed[-1] == name and (
-        channel is None or channel == pressed[1])
+    return pressed[0] == kind and pressed[-1] == name and channel in (None, channel_of(pressed))
 
 
 @dataclass

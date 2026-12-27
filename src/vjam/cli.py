@@ -52,6 +52,10 @@ def main(argv=None):
     run.add_argument("--seconds", type=float, help="close after this long")
     run.add_argument("--take", metavar="NAME", help="record the show to NAME.take, sound included, "
                      "so `vjam render` can draw it again")
+    run.add_argument("--friends", action="store_true",
+                     help="let friends on the same Wi-Fi play too, from their browser")
+    run.add_argument("--code", metavar="WORD",
+                     help="what friends type to join, instead of a random code")
 
     ren = sub.add_parser("render", help="save a sketch or a take as a video or .png")
     ren.add_argument("sketch", type=Path, help="a sketch, or a .take recorded with `vjam run --take`")
@@ -79,9 +83,13 @@ def main(argv=None):
 
     from . import runner
     if args.command == "run":
+        if args.code is not None:
+            from .friends import valid_code
+            if not valid_code(args.code):
+                sys.exit("vjam: --code can only have letters, numbers, - and _")
         device = int(args.device) if args.device and args.device.isdigit() else args.device
         runner.run_live(args.sketch, args.size, args.scale, device, args.fullscreen, args.seconds,
-                        args.display, args.presenter, args.take)
+                        args.display, args.presenter, args.take, args.code or args.friends)
         return
     if args.sketch.suffix == ".take":
         from .takes import render_take

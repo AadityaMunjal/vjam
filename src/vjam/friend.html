@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>vjam</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --back: #0e0e10; --panel: #19191c; --line: #333338; --text: #e8e8e3;
+          --dim: #97979c; --live: #ff453b; --on: #fac24d; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--back); color: var(--text); font: 15px/1.35 system-ui, sans-serif;
+         min-height: 100dvh; user-select: none; -webkit-user-select: none; }
+  [hidden] { display: none !important; }
+
+  form { min-height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 20px;
+         text-align: center; }
+  form h1 { font-size: 20px; }
+  form p { color: var(--dim); max-width: 34ch; }
+  form input { font: 600 28px ui-monospace, monospace; text-align: center; letter-spacing: .15em;
+               padding: 12px; width: 100%; color: var(--text); background: var(--panel);
+               border: 1px solid var(--line); border-radius: 8px; }
+  form button { font: 600 16px system-ui; padding: 12px; border: 0; border-radius: 8px;
+                background: var(--text); color: var(--back); }
+
+  main { display: grid; grid-template: auto 1fr / minmax(0, 1.6fr) minmax(300px, 1fr); gap: 14px 20px;
+         padding: 14px 20px 20px; min-height: 100dvh; align-items: start; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; min-height: 24px; }
+  header b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header span { color: var(--dim); white-space: nowrap; }
+  #beat { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  #beat i { width: 12px; height: 12px; border-radius: 6px; background: var(--line); }
+  #beat i.lit { background: var(--on); }
+  #notice { grid-column: 1 / -1; background: var(--on); color: var(--back); border-radius: 6px;
+            padding: 8px 12px; font-weight: 600; }
+
+  #picture { width: 100%; aspect-ratio: var(--shape, 16 / 9); max-height: 72dvh; display: block;
+             background: #000; border: 2px solid var(--live); border-radius: 6px; }
+  #scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px;
+            margin-top: 14px; }
+  #cues { display: grid; gap: 8px; }
+  button.play, .knob { display: flex; align-items: center; gap: 8px; min-height: 48px; width: 100%;
+    padding: 8px 12px; font: inherit; color: inherit; text-align: left; background: var(--panel);
+    border: 1px solid transparent; border-radius: 8px; touch-action: none; cursor: pointer; }
+  .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .words { margin-left: auto; color: var(--dim); font-size: 13px; white-space: nowrap; }
+  .lit { border-color: var(--on) !important; }
+  .lit .words { color: var(--on); }
+  .live { border-color: var(--live) !important; }
+  kbd { font: 600 12px system-ui; min-width: 22px; padding: 2px 6px; text-align: center;
+        background: var(--line); border-radius: 4px; }
+  .knob { cursor: default; }
+  .knob input { flex: 1; min-width: 90px; margin-left: auto; max-width: 60%; height: 32px;
+                accent-color: var(--on); touch-action: none; }
+
+  @media (max-width: 760px) {
+    main { grid-template: none / minmax(0, 1fr); padding: 10px 26px 26px 12px; gap: 12px; }
+    #picture { max-height: 34dvh; }
+    #cues { grid-template-columns: 1fr 1fr; }
+    button.play { min-height: 64px; flex-wrap: wrap; }
+    .knob { grid-column: 1 / -1; }
+    kbd.key { display: none; }
+  }
+</style>
+<body data-room="">
+
+<form hidden>
+  <h1>Play the visuals</h1>
+  <p id="why">Type the code shown on the host's screen.</p>
+  <input name="code" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Code" autofocus>
+  <button>Join</button>
+</form>
+
+<main hidden>
+  <header>
+    <b id="title"></b><span id="player"></span>
+    <div id="beat"><span id="bpm"></span><i></i><i></i><i></i><i></i></div>
+  </header>
+  <div id="notice" role="status">Joining the show…</div>
+  <section><canvas id="picture" width="640" height="360" aria-label="The live picture"></canvas>
+    <div id="scenes"></div></section>
+  <section id="cues"></section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s), room = document.body.dataset.room;
+let socket, sheet = { number: 0, cues: [], scenes: [] }, lost = true;
+const parts = new Map();  // cue or scene -> its element
+const down = new Map();   // key code or pointer -> what it's holding
+
+function send(message) { if (socket?.readyState === 1) socket.send(JSON.stringify(message)); }
+function press(id, source) { if (!down.has(id)) { down.set(id, source); send({ press: source }); } }
+function release(id) {
+  const source = down.get(id);
+  if (!source) return;
+  down.delete(id);
+  // Still held another way, such as the key and the button both?
+  if (![...down.values()].some(s => String(s) === String(source))) send({ release: source });
+}
+function releaseAll() { down.clear(); send({ release: "all" }); }
+
+function notice() {
+  const words = lost ? "Lost the show. Trying again…"
+    : document.hasFocus() || matchMedia("(pointer: coarse)").matches ? "" : "Click here to play with the keyboard.";
+  $("#notice").hidden = !words;
+  if (words) $("#notice").textContent = words;
+}
+
+function element(tag, name, text) {
+  const e = document.createElement(tag);
+  e.className = name;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const SIGNS = { left: "←", right: "→", up: "↑", down: "↓", enter: "⏎", shift: "⇧" };
+function cap(key) {
+  const words = key.length === 1 ? key.toUpperCase()
+    : key.split("+").map(p => SIGNS[p] ?? (p.length === 1 ? p.toUpperCase() : p)).join("");
+  return element("kbd", "key", words);
+}
+function pad(item, source) {
+  const b = element("button", "play");
+  b.tabIndex = -1;
+  b.append(...item.keys.map(cap), element("span", "what", item.what));
+  b.onpointerdown = e => { e.preventDefault(); b.setPointerCapture(e.pointerId); press("p" + e.pointerId, source); };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = e => release("p" + e.pointerId);
+  b.oncontextmenu = e => e.preventDefault();
+  return b;
+}
+
+function build(next) {
+  sheet = next;
+  parts.clear();
+  $("#scenes").replaceChildren(...sheet.scenes.map(s => {
+    const b = pad(s, ["scene", s.group, s.n]);
+    parts.set(s, b);
+    return b;
+  }));
+  $("#cues").replaceChildren(...sheet.cues.map(c => {
+    let e;
+    if (c.knob) {
+      e = element("label", "knob");
+      const slider = element("input", "");
+      Object.assign(slider, { type: "range", min: 0, max: 1, step: 0.005, tabIndex: -1 });
+      slider.oninput = () => send({ knob: [c.press[1], c.press[2], +slider.value] });
+      slider.onpointerdown = () => slider.dragging = true;
+      slider.onpointerup = slider.onpointercancel = () => { slider.dragging = false; slider.blur(); };
+      e.append(element("span", "what", c.what), slider);
+    } else {
+      e = pad(c, c.press);
+      e.append(element("span", "words"), element("b", "", ""));
+    }
+    parts.set(c, e);
+    return e;
+  }));
+}
+
+function update(state) {
+  $("#picture").style.setProperty("--shape", state.shape);
+  $("#bpm").textContent = state.bpm === null ? "" : state.bpm + " bpm";
+  document.querySelectorAll("#beat i").forEach((dot, i) => {
+    dot.hidden = state.beat === null;
+    dot.classList.toggle("lit", state.beat === i);
+  });
+  if (state.sheet !== sheet.number) return;  // about controls that have just been replaced
+  for (const s of sheet.scenes) parts.get(s).classList.toggle("live", state.scenes[s.group] === s.n);
+  for (const c of sheet.cues) {
+    const e = parts.get(c), [words, number, lit] = state.cues[c.at];
+    if (c.knob) {
+      const slider = e.querySelector("input");
+      if (!slider.dragging) slider.value = number;
+    } else {
+      e.classList.toggle("lit", lit);
+      e.querySelector(".words").textContent = words;
+      e.querySelector("b").textContent = number === null ? "" : +number.toFixed(2);
+    }
+  }
+}
+
+async function draw(blob) {
+  try {
+    const image = await createImageBitmap(blob), canvas = $("#picture");
+    if (canvas.width !== image.width) { canvas.width = image.width; canvas.height = image.height; }
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    image.close();
+  } finally { send({ got: 1 }); }
+}
+
+function join() {
+  socket = new WebSocket(`ws://${location.host}${location.pathname.replace(/\/$/, "")}/play`);
+  socket.binaryType = "blob";
+  socket.onmessage = ({ data }) => {
+    if (typeof data !== "string") return draw(data);
+    const m = JSON.parse(data);
+    if (m.hello) {
+      $("#title").textContent = m.hello.title;
+      $("#player").textContent = `You're player ${m.hello.player}`;
+      lost = false;
+      notice();
+    }
+    if (m.sheet) build(m.sheet);
+    if (m.state) update(m.state);
+  };
+  socket.onclose = async e => {
+    lost = true;
+    down.clear();
+    notice();
+    if (e.reason === "full") $("#notice").textContent = "This show is full. Trying again…";
+    await new Promise(r => setTimeout(r, 1000));
+    // A new show has a new code, so go back to asking for it.
+    try { if ((await fetch(location.href)).status === 404) return location.reload(); } catch {}
+    join();
+  };
+}
+
+/** The key's name as the show knows it, such as "j", "left" or "shift+0". */
+function named(e) {
+  let k = e.key === " " ? "space" : e.key.toLowerCase();
+  if (!e.shiftKey || k === "shift") return k;
+  const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code);
+  return "shift+" + (digit ? digit[1] : k);
+}
+
+if (room === "play") {
+  $("main").hidden = false;
+  addEventListener("keydown", e => {
+    if (e.metaKey || e.ctrlKey || /^F\d/.test(e.key)) return;
+    e.preventDefault();
+    if (!e.repeat) press(e.code, ["key", named(e)]);
+  });
+  addEventListener("keyup", e => {
+    release(e.code);
+    if (e.key === "Meta") releaseAll();  // Macs don't report keys let go during cmd
+  });
+  addEventListener("blur", () => { releaseAll(); notice(); });
+  addEventListener("focus", notice);
+  join();
+} else {
+  $("form").hidden = false;
+  if (room === "wrong") $("#why").textContent = "That code isn't right. Type the one shown on the host's screen.";
+  $("form").onsubmit = e => {
+    e.preventDefault();
+    const code = $("form input").value.trim();
+    if (code) location.href = "/" + encodeURIComponent(code);
+  };
+}
+</script>
+</body>
+</html>

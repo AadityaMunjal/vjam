@@ -264,7 +264,8 @@ class Live:
 
 
 def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
-             display=None, presenter=False, take=None):
+             display=None, presenter=False, take=None, friends=False):
+    """`friends` lets others play from their browser. It can be the code they'll need to type."""
     import glfw
     import wgpu
     from rendercanvas.glfw import RenderCanvas, loop
@@ -287,6 +288,17 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             raise SystemExit(f"vjam: {e}") from None
         print(f"vjam: recording {recorder.path}")
     controls = Controls()
+    room = None
+    if friends:
+        from .friends import Friends
+        try:
+            room = Friends(controls, Path(path).name, friends if friends is not True else None)
+        except OSError as e:
+            print(f"vjam: friends can't join: {e}", file=sys.stderr)
+        else:
+            print("vjam: friends can't join until this computer is on a network"
+                  if room.address.startswith("127.") else
+                  f"vjam: friends on the same Wi-Fi can play at http://{room.address}")
     midi = MidiInput(controls)
     canvas = RenderCanvas(size=size, title=f"vjam: {Path(path).name}",
                           update_mode="continuous", max_fps=60)
@@ -330,6 +342,11 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         if recorder:
             recorder.frame(now, frame, engine.size, state["audio"] and state["audio"].heard)
         engine.draw(frame, target, fmt)
+        if room:
+            try:
+                room.show(engine, live.sheet)
+            except Exception as e:  # the show matters more
+                engine.program.warn(f"friends: {type(e).__name__}: {e}")
         if state["save"]:
             state["save"] = False
             name = f"screenshot-{time.strftime('%Y%m%d-%H%M%S')}.png"
@@ -370,7 +387,8 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
                          for c in (canvas, desk) if not c.get_closed())
             status = Status(Path(path).name, state["time"], state["fps"], live.error, live.sheet,
                             state["levels"], state["audio"].name if state["audio"] else "",
-                            sorted(midi.ports), midi.last, typing)
+                            sorted(midi.ports), midi.last, typing,
+                            room and (len(room.friends), room.address))
             try:
                 view.draw(status, target, *desk.get_logical_size(), desk.get_pixel_ratio())
             except Exception as e:  # the show matters more than this window
@@ -444,6 +462,8 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         loop.run()
     finally:
         midi.close()
+        if room:
+            room.close()
         live.wait()
         engine.close()
         if state["audio"]:

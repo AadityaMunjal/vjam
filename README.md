@@ -113,6 +113,33 @@ on through a save.
 Only what fades or lets go by itself repeats: hits, held keys and `.rise()`. Scenes, toggles,
 counters and knobs never do, so a loop doesn't undo what you do next.
 
+### Playing with friends
+
+```sh
+vjam run show.py --friends
+```
+
+This prints an address like `192.168.1.5:8765/k7m2p`, which the presenter view shows too. Friends
+on the same Wi-Fi open it in any browser, on a laptop or a phone, with nothing to install. They see
+the live picture, the scenes and the controls, and play with their keyboard or by tapping.
+
+Everyone shares the same keys, unless you say whose they are:
+
+```python
+flash = key("j").hit()                          # anyone
+glitch = key("q", player=2)                     # your first friend
+stage = scenes({key("1", player=1): tunnel, key("2", player=1): cells})  # only you
+```
+
+You are player 1. `key("j", player=1)` and `key("j", player=2)` can do different things.
+
+- `--code fish` picks the last part of the address, so it stays the same if you restart.
+- The first time, macOS may ask whether Python can accept connections. Allow it, and try this
+  before the show.
+- Wi-Fi in venues often stops computers from reaching each other. A phone's hotspot works.
+- Anyone with the address can play. It isn't encrypted, so don't pick a password of yours as the code.
+- Takes record what your friends play too.
+
 ### Presenter view
 
 Press `cmd+P`, or start with `--presenter`. It opens by itself with `--display 2`, so the show is
@@ -135,6 +162,7 @@ scenes({"1": video("a.mp4").label("star loop")})
 | | |
 |---|---|
 | `key("q")`, `note(36)` | 1 (or the velocity) while held; join with <code>&#124;</code> |
+| `key("q", player=2)` | the same, but only for [one player](#playing-with-friends) |
 | `.hit(decay)` | jumps up when pressed, then fades |
 | `.toggle()` | on/off |
 | `.rise(seconds)` | builds up while held |
