@@ -252,10 +252,10 @@ class Camera:
                                     "for your terminal app")
             except (OSError, ValueError) as e:
                 self.problem = f"{type(e).__name__}: {e}"
+            self.controls.queue.extend(self.tracks.update([], math.inf))  # nobody's there now
             if self.closed.is_set():
                 return
             self.name = ""
-            self.controls.queue.extend(self.tracks.update([], math.inf))  # nobody's there now
             self.problem = self.problem or "the camera stopped"
             if self.problem != said:
                 said = self.problem

@@ -14,7 +14,7 @@ left, right = hand("left"), hand("right")
 
 
 def light(h, colour):
-    glow = circle(0.03 + h.pinch * 0.14, soft=0.05 + h.pinch * 0.1).move(h.x * 1.6, h.y)
+    glow = circle(0.03 + h.pinch * 0.14, soft=0.05 + h.pinch * 0.1).move(h.x * 1.78, h.y)
     return glow.tint(colour).brightness(h.seen)
 
 

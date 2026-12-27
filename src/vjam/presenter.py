@@ -23,6 +23,7 @@ ON = (0.98, 0.76, 0.30, 1)
 DARK = (0.06, 0.06, 0.07, 1)
 
 PREVIEW_TIME = 0.002  # seconds per frame spent asking for pictures of hidden scenes
+LOST = 3  # seconds that the place where a hand was lost stays marked
 _SIGNS = {"left": "←", "right": "→", "up": "↑", "down": "↓", "enter": "⏎"}
 
 
@@ -52,6 +53,7 @@ class Presenter:
         self.pressed = None  # source being held down with the mouse
         self.dragging = None
         self.turn = 0
+        self.seen: dict[str, float] = {}  # side -> when that hand was last in view
 
     # ---- pointer ----
     def pointer(self, kind, x, y):
@@ -87,7 +89,7 @@ class Presenter:
         foot = 92
         bottom = height - foot - edge
         left = round((width - edge * 3) * 0.62)
-        self._picture_and_scenes(edge, top, left, bottom - 16 - top)
+        self._picture_and_scenes(status, edge, top, left, bottom - 16 - top)
         self._controls(status.sheet, edge * 2 + left, top, width - left - edge * 3,
                        bottom - 16 - top)
         self._footer(status, edge, bottom, width - edge * 2, foot)
@@ -115,7 +117,7 @@ class Presenter:
     def _scene_passes(self):
         return [(i, p.scenes) for i, p in enumerate(self.engine.program.graph.passes) if p.scenes]
 
-    def _picture_and_scenes(self, x, y, w, h):
+    def _picture_and_scenes(self, s: Status, x, y, w, h):
         ui, engine = self.ui, self.engine
         aspect = engine.size[0] / engine.size[1]
         groups = self._scene_passes()
@@ -138,6 +140,8 @@ class Presenter:
         ui.rect(left, y, big_w, big_h, LIVE, 4, outline=2)
         ui.rect(left + 10, y + 10, ui.measure("LIVE", 12, bold=True) + 16, 22, LIVE, 4)
         ui.text(left + 18, y + 14, "LIVE", 12, (1, 1, 1, 1), bold=True)
+        if s.hands:
+            self._hands(s.time, left, y, big_w, big_h)
 
         y += big_h + 14
         for index, scenes in groups:
@@ -147,6 +151,36 @@ class Presenter:
                 cy = y + n // columns * row
                 self._scene(index, scenes, n, titles[n], cx, cy, cell, cell / aspect)
             y += math.ceil(len(scenes.nodes) / columns) * row
+
+    def _hands(self, now, x, y, w, h):
+        """Rings over the picture where your hands are. The audience doesn't see them.
+
+        They grow as you come closer and fill up as you pinch. A lost hand leaves a fading ring,
+        so you can tell whether it left the edge or just wasn't seen.
+        """
+        ui, c = self.ui, self.controls
+        for side, (hx, hy, near, pinch, _) in c.hands.items():
+            here = side in c.in_view
+            if here:
+                self.seen[side] = now
+            strength = 1.0 if here else 0.6 * (1 - (now - self.seen.get(side, -LOST)) / LOST)
+            if strength <= 0:
+                continue
+            r = h * (0.03 + 0.04 * near)
+            cx = min(max(x + w * (hx + 1) / 2, x + r + 4), x + w - r - 4)
+            cy = min(max(y + h * (1 - hy) / 2, y + r + 4), y + h - r - 4)
+
+            def ring(r, color, **how):
+                ui.rect(cx - r, cy - r, r * 2, r * 2, (*color[:3], strength), r, **how)
+            ring(r + 2, DARK, outline=6)  # so that it shows on bright pictures too
+            if here and pinch > 0.05:
+                ring(r * pinch, ON)
+            ring(r, TEXT, outline=2)
+            if here:
+                above = cy + r + 24 > y + h
+                ty, wide = cy - r - 24 if above else cy + r + 5, ui.measure(side, 12) + 12
+                ui.rect(cx - wide / 2, ty, wide, 19, (*DARK[:3], 0.75), 4)
+                ui.text(cx, ty + 2, side, 12, TEXT, align="center")
 
     def _scene(self, index, scenes, n, title, x, y, w, h):
         ui = self.ui

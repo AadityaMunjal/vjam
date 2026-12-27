@@ -98,6 +98,45 @@ out(solid(glow, flash))""")
     assert (problem.max(axis=2) - problem.min(axis=2))[changed[:, 0].min():].max() > 60  # coloured
 
 
+def test_hands_are_marked_on_the_picture(tmp_path):
+    desk = Desk(tmp_path, "from vjam import *\nout(solid(0, 0, hand('right').x * 0))")
+
+    def marks(values=None, now=0.0, hands="1 hand in view"):
+        """Where the live picture isn't black, as x and y like a hand's, and how much of it."""
+        desk.controls.queue.append((("hand", "right", *values), 1.0) if values
+                                   else (("hand", "right"), 0.0))
+        image = desk.frame(time=now, hands=hands)
+        red = np.argwhere((image == [255, 69, 59]).all(axis=2))
+        (top, left), (bottom, right) = red.min(axis=0), red.max(axis=0)
+        inside = image[top + 4:bottom - 3, left + 4:right - 3].max(axis=2)
+        inside[:40, :60] = 0  # the LIVE sign
+        ys, xs = np.nonzero(inside > 150)
+        if not len(xs):
+            return None, None, 0
+        ring = ys < ys.min() + 30  # without the name below it
+        h, w = inside.shape
+        return xs.mean() / w * 2 - 1, 1 - ys[ring].mean() / h * 2, len(xs)
+    marks()
+    assert marks()[2] == 0
+    x, y, open_ = marks([0.5, 0.4, 0.0, 0.0, 1.0])
+    assert x == pytest.approx(0.5, abs=0.04) and y == pytest.approx(0.4, abs=0.1)
+    assert marks([-0.5, 0.4, 0.0, 0.0, 1.0])[0] == pytest.approx(-0.5, abs=0.04)
+    assert marks([0.5, 0.4, 0.0, 1.0, 0.0])[2] > open_ * 1.5  # filled
+    assert marks([0.5, 0.4, 1.0, 0.0, 1.0])[2] > open_ * 1.2  # closer
+    assert marks([0.5, 0.4, 0.0, 0.0, 1.0], hands="")[2] == 0  # the sketch doesn't use them
+    marks([1.0, -1.0, 1.0, 1.0, 1.0], now=1.0)  # in the corner
+    marks([0.5, 0.4, 0.0, 0.0, 1.0], now=5.0)
+    marks(now=5.1)
+
+    def left_behind(now):
+        """How bright the ring is where the hand was lost, next to a picture without one."""
+        image = desk.frame(time=now, hands="No hands in view")
+        return np.abs(image - desk.frame(time=60, hands="No hands in view"))[80:].max()
+    assert 60 < left_behind(5.5) < 160
+    assert 0 < left_behind(7.5) < left_behind(5.5) / 2
+    assert left_behind(8.5) == 0
+
+
 def test_click_a_control_and_drag_a_knob(tmp_path):
     desk = Desk(tmp_path)
     desk.frame()

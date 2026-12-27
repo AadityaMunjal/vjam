@@ -347,6 +347,16 @@ def test_the_show_goes_on_if_macos_kills_the_camera(tmp_path, capsys):
     assert "hands: allow the camera in System Settings" in capsys.readouterr().err
 
 
+def test_closing_the_camera_lets_go(tmp_path):
+    """A save without hands closes it. Adding them back mustn't find one stuck in view."""
+    controls = Controls()
+    camera = Camera(controls, command=pretend(
+        tmp_path, {"camera": "Test"}, {"hands": [HERE], "ms": 1}, then="sys.stdin.read()"))
+    until(lambda: controls.in_view, controls)
+    camera.close()
+    until(lambda: not controls.in_view, controls)
+
+
 def test_problems_are_said_once(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(Camera, "retry", 0.05)
     controls, tries = Controls(), tmp_path / "tries"

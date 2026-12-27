@@ -152,11 +152,11 @@ vjam run examples/hands.py      # from a clone of this repo
 ```
 
 ```python
-h = hand("right")                             # or "left", or hand() for either
+h = hand("right")                                    # or "left", or hand() for either
 stage = stage.kaleido(h.x.range(2, 12)).zoom(1 + h.pinch * 0.5)
-stage = stage + circle(0.1).move(h.x, h.y)    # drawn where your hand is
+stage = stage + circle(0.1).move(h.x * 1.78, h.y)    # follows your hand (1.78 is 16:9)
 stage = stage.zoom(1 + hands.gap).rotate(hands.tilt)
-size = h.drag("y", start=0.3)                 # only moves while you pinch
+size = h.drag("y", start=0.3)                        # only moves while you pinch
 ```
 
 | | |
@@ -168,6 +168,9 @@ size = h.drag("y", start=0.3)                 # only moves while you pinch
 | `.drag("y", start=0.5)` | 0 to 1; pinch to take hold, let go to leave it there. Saving keeps it |
 | `hands.gap` `hands.tilt` | how far apart both hands are, and how far you've turned them |
 
+- The presenter view marks your hands on the live picture, where only you can see them. The rings
+  grow as you come closer and fill up as you pinch. A lost hand leaves a ring that fades: near the
+  edge you moved out of view, elsewhere the camera couldn't make it out.
 - The camera only turns on for sketches that use hands. Pictures are never saved or sent anywhere.
 - The first time, macOS asks whether your terminal can use the camera. If you said no, change it in
   System Settings > Privacy & Security > Camera and restart the terminal.
