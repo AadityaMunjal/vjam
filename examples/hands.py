@@ -14,7 +14,10 @@ from vjam import *
 def drag(paint, hand):
     """The paint after a hand has moved through it. Red and green hold how far it has come,
     and blue counts the drips."""
-    x, y = hand.x * 1.78, hand.y  # 1.78 is 16:9
+    x = hand.x * 1.78  # 1.78 is 16:9
+    y = hand.y
+    grip = hand.near.range(40, 10)
+    drip = hand.pinch
     return paint.shader("""
         let d = p - vec2f(x, y);
         let near = seen * exp(-dot(d, d) * grip);
@@ -22,7 +25,7 @@ def drag(paint, hand):
         let inside = clamp(source, vec2f(-1.77, -0.99), vec2f(1.77, 0.99));
         return A(inside) + vec4f(source - p, near * near * drip * 0.03, 0.0);""",
         x=x, y=y, dx=x - x.smooth(0.024), dy=y - y.smooth(0.024),
-        grip=hand.near.range(40, 10), drip=hand.pinch, seen=hand.seen)
+        grip=grip, drip=drip, seen=hand.seen)
 
 
 paint = feedback(solid(0), lambda last: drag(drag(last, hand("left")), hand("right")) * 0.998,

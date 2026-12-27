@@ -8,7 +8,7 @@ a bar line.
 from vjam import *
 
 hour = 6.5  # 0 to 24. Try 12, 18 and 23
-wind = 0.02
+wind = 0.02  # speeds ease across too
 
 beat = tempo(120, tap="space")
 landing(beat, bars=2, now="enter")
@@ -25,24 +25,31 @@ sky = shader("""
     c += step(0.985, star.x) * glow * clamp(p.y * 3.0, 0.0, 1.0) * (1.0 - day) * 1.5;
     let sun = length(p - vec2f(-cos(turn) * 1.3, height * 0.95 - 0.2));
     let moon = length(p - vec2f(cos(turn) * 1.3, -height * 0.85 - 0.2));
-    c += vec3f(1.0, 0.55, 0.25) * exp(-sun * 2.5) * 0.5 + vec3f(0.3, 0.4, 0.6) * exp(-moon * 4.0) * 0.6;
+    c += vec3f(0.5, 0.28, 0.13) * exp(-sun * 2.5) + vec3f(0.18, 0.24, 0.36) * exp(-moon * 4.0);
     c = mix(c, vec3f(1.0, 0.94, 0.76), 1.0 - smoothstep(0.2, 0.205, sun));
-    return vec4f(mix(c, vec3f(0.90, 0.93, 0.96), 1.0 - smoothstep(0.12, 0.125, moon)), 1.0);""", hour=hour).buffer()
+    c = mix(c, vec3f(0.90, 0.93, 0.96), 1.0 - smoothstep(0.12, 0.125, moon));
+    return vec4f(c, 1.0);""", hour=hour).buffer()
 
+jump = key("j").hit(0.5)
 land = sky
 for i in range(6):  # from the farthest ridge to the nearest
     near = i / 5
     land = land.shader("""
+        if (p.y > level + tall) { return A(p); }  // nothing this high, so don't work it out
         let x = p.x * (0.9 + near) + seed + drift;
         var ridge = 0.0; var size = tall;
         for (var i = 0; i < 6; i++) {
-            ridge += size * (0.5 - abs(noise3(vec3f(x * exp2(f32(i)), seed, 0.0)) - 0.5)); size *= 0.45;
+            ridge += size * (0.5 - abs(noise3(vec3f(x * exp2(f32(i)), seed, 0.0)) - 0.5));
+            size *= 0.45;
         }
+        let cover = clamp((level + ridge - p.y) * 200.0, 0.0, 1.0);
+        if (cover <= 0.0) { return A(p); }
         let haze = B(vec2f(p.x * 0.5, -0.1)).rgb;  // far hills fade into the sky
         let c = mix(haze, haze * vec3f(0.06, 0.09, 0.16), near * 0.85 + 0.1);
         let mist = haze * clamp((level + 0.1 - p.y) * 1.7, 0.0, 1.0) * 0.3 * (1.0 - near);
-        return vec4f(mix(A(p).rgb, c + mist, smoothstep(0.0, 0.005, level + ridge - p.y)), 1.0);""",
+        if (cover >= 1.0) { return vec4f(c + mist, 1.0); }
+        return vec4f(mix(A(p).rgb, c + mist, cover), 1.0);""",
         sky, near=near, seed=i * 7.3, drift=t * (wind * (i + 1)), level=-0.35 - i * 0.2,
-        tall=(0.5 + near * 0.4) * (1 + key("j", shared=True).hit(0.5) * 0.6))
+        tall=(0.5 + near * 0.4) * (1 + jump * 0.6))
 
 out(land)

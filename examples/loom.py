@@ -16,15 +16,16 @@ head = (rows - rows % 1) * 2 / 72  # where it's being woven. The cloth goes roun
 
 def strip(k, x, ground, mark):
     """One strip of cloth. A mark starts as wide as the strip and narrows as the hit fades."""
-    hit = key(k).hit(0.9)
+    hit = key(k, f"strip {k}").hit(0.9)
     width = (1 - (1 - hit) ** 3) * 0.6 - 0.1
     band, gap, core = (rect(width - less, 9, soft=0.001) for less in (0, 0.17, 0.28))
     cloth = color(ground).mix(color(mark), band).mix(color(ground), gap).mix(color(mark), core)
     return (cloth * rect(4 / 9, 9, soft=0.001)).move(x) * (1 + hit * 0.3)
 
 
-strips = (strip("a", 2 / 9, "#3a1140", "#ff8a1f") + strip("s", 6 / 9, "#d81e6b", "#ffe1c9")
-          + strip("d", 10 / 9, "#ff8a1f", "#4a0f48") + strip("f", 14 / 9, "#5b1350", "#36c3b4")).mirror()
+strips = strip("a", 2 / 9, "#3a1140", "#ff8a1f") + strip("s", 6 / 9, "#d81e6b", "#ffe1c9")
+strips = strips + strip("d", 10 / 9, "#ff8a1f", "#4a0f48")
+strips = (strips + strip("f", 14 / 9, "#5b1350", "#36c3b4")).mirror()
 
 # Only the newest row changes. The rest stays exactly where it is, so it never blurs.
 cloth = feedback(strips, lambda last: last.shader("""

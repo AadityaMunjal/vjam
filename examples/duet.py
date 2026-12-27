@@ -32,7 +32,10 @@ def ink(colour, side, keys):
     return color("white").mix(color(colour), dots)
 
 
-mine = [key(k, player=1) for k in "jkl"]
-theirs = [key(k, player=2) | key(solo, player=1) for k, solo in zip("jkl", "asd")]
+# Named, so that a friend on a phone sees what each button does.
+mine = [key("j", "swell", player=1), key("k", "stripes", player=1), key("l", "ripples", player=1)]
+theirs = [key("j", "swell", player=2) | key("a", player=1),
+          key("k", "stripes", player=2) | key("s", player=1),
+          key("l", "ripples", player=2) | key("d", player=1)]
 
 out(color("#f4ecdc") * ink("#ff4f5e", -1, mine) * ink("#1f7fd1", 1, theirs))
