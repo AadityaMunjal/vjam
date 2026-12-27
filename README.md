@@ -5,10 +5,11 @@
 Live visuals as Python code. Chain nodes together, save the file, and the window updates
 without restarting.
 
-![A tunnel pulsing to tapped beats, flashing on key presses, then switching to coloured cells and stripes with words](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/show.webp)
+![Marbled paint in red, teal, navy and cream, pulled into long swirls by two moving hands. Where a hand pinches, rings of colour spread out](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/hands.webp)
 
-*[`examples/show.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/show.py)
-played from the keyboard. The keys pressed are shown bottom left.*
+*[`examples/hands.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hands.py):
+paint that you push around with your hands in front of the camera. The hands drawn here are
+simulated movements, not filmed.*
 
 ```python
 from vjam import *
@@ -35,9 +36,34 @@ It also keeps playing while a new version compiles, so saving doesn't freeze the
 Shortcuts use cmd or ctrl, so every plain key is free to play: `cmd+F` fullscreen,
 `cmd+P` presenter view, `cmd+S` screenshot, `cmd+Q` quit.
 
-| [`hello.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hello.py) | [`trails.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/trails.py) | [`custom_shader.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/custom_shader.py) |
-|---|---|---|
-| ![Kaleidoscope of drifting sunset clouds](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/hello.webp) | ![Five glowing dots leaving trails](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/trails.webp) | ![Rippling plasma written in WGSL](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/shader.webp) |
+## Gallery
+
+Small sets to play and take apart. Each lists its controls at the top of the file.
+
+| [`duet.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/duet.py) | [`loom.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/loom.py) |
+|---|---|
+| ![Red and blue halftone suns, stripes and ripples printed on cream paper, turning dark where they overlap. Below, two sets of J K L keys light up, one red and one blue](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/duet.webp) | ![Woven cloth in orange, pink, purple and teal growing upwards, with a zigzag mark for each key pressed. Below, the four beats that repeat](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/loom.webp) |
+| **[A friend plays too](#playing-with-friends).** You print in red, and they print in blue from their phone. | **[Keep what you just played](#keeping-what-you-just-played).** Every hit weaves a mark. Tap `l` and the last four beats repeat. |
+
+| [`hours.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hours.py) | [`rubber.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/rubber.py) |
+|---|---|
+| ![Layered mountains going from sunrise through day and sunset to a moonlit night, as the number in a line of code is changed](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/hours.webp) | ![Red words stretched and tilted between two hands, sending out black and white stripes. Below, meters for the gap and tilt of the hands](https://raw.githubusercontent.com/AadityaMunjal/vjam/master/docs/rubber.webp) |
+| **[Saves that glide](#gliding-saves).** Change the hour and save. The sun travels there and arrives on a bar line. | **[Both hands](#playing-with-your-hands).** Hold a word by its ends, then stretch and turn it. Simulated movements here too. |
+
+`duet.py` needs `--friends`, and the ones with hands need
+[a few extra packages](#playing-with-your-hands). Shorter examples to start from:
+[`hello.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hello.py),
+[`trails.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/trails.py),
+[`audio.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/audio.py) and
+[`custom_shader.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/custom_shader.py).
+
+You can also [record what you play](#takes) and render it later, at any size. A take holds your
+keys, the sound and the code instead of a video:
+
+```sh
+vjam run examples/loom.py --take friday
+vjam render friday.take friday.mp4 --size 3840x2160
+```
 
 ## Playing live
 
@@ -76,7 +102,8 @@ show = show.film(key("9").toggle()).dots(key("8").toggle())
 
 Both are in [`examples/words.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/words.py).
 
-`examples/show.py` is a small set to start from. A bigger one can be split into files that the
+[`examples/show.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/show.py) is a small set
+to start from, with scenes, flashes and words. A bigger one can be split into files that the
 sketch imports; saving any of them updates the show.
 
 ### Gliding saves
@@ -95,6 +122,7 @@ what's on screen.
 
 The `now` key finishes it at once, and `landing(3)` takes three seconds instead of counting bars.
 The version you save decides how it arrives, so take the line out for a hard cut.
+[`examples/hours.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hours.py) is one to try it on.
 
 ### Keeping what you just played
 
@@ -112,11 +140,13 @@ on through a save.
 
 Only what fades or lets go by itself repeats: hits, held keys and `.rise()`. Scenes, toggles,
 counters and knobs never do, so a loop doesn't undo what you do next.
+In [`examples/loom.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/loom.py) you can
+see a loop as a repeating pattern.
 
 ### Playing with friends
 
 ```sh
-vjam run show.py --friends
+vjam run examples/duet.py --friends
 ```
 
 This prints an address like `192.168.1.5:8765/k7m2p`, which the presenter view shows too. Friends
@@ -299,7 +329,7 @@ that, and adds the sound.
 - Rendering runs the code inside, so only open takes from people you trust.
 
 The animations in this README come from `uv run python docs/record.py`, which plays the
-examples with key presses at set times.
+examples with key presses, hand movements and saves at set times.
 
 ## Tests
 
