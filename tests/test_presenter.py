@@ -82,6 +82,22 @@ out(solid(theirs, mine))""")
         desk.view.pointer("pointer_up", x + w / 2, y + h / 2)
 
 
+def test_hands(tmp_path):
+    desk = Desk(tmp_path, """from vjam import *
+glow = hand("right").pinch
+flash = key("j").hit()
+out(solid(glow, flash))""")
+    desk.frame()
+    # Clicking can't stand in for a hand.
+    assert [s[4] for s in desk.view.spots if s[4] and s[4][0] != "scene"] == [("key", "j")]
+    without = desk.frame()
+    said = desk.frame(hands="2 hands in view")
+    changed = np.argwhere((said != without).any(axis=2))
+    assert len(changed) and changed[:, 0].min() > 480  # in the row of panels at the bottom
+    problem = desk.frame(hands="allow the camera in System Settings > Privacy & Security")
+    assert (problem.max(axis=2) - problem.min(axis=2))[changed[:, 0].min():].max() > 60  # coloured
+
+
 def test_click_a_control_and_drag_a_knob(tmp_path):
     desk = Desk(tmp_path)
     desk.frame()

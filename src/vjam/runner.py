@@ -264,7 +264,8 @@ class Live:
 
 
 def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, seconds=None,
-             display=None, presenter=False, take=None, friends=False):
+             display=None, presenter=False, take=None, friends=False,
+             camera=None):
     """`friends` lets others play from their browser. It can be the code they'll need to type."""
     import glfw
     import wgpu
@@ -272,6 +273,7 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
 
     from .audio import AudioLevels, LiveInput
     from .controls import MidiInput, key_name
+    from .hands import Camera, watched
     from .presenter import Presenter, Status
 
     engine = Engine()
@@ -309,7 +311,7 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
 
     state = dict(audio=None, mouse=(0.0, 0.0, 0.0), frame=0, last=time.perf_counter(),
                  time=0.0, polled=0.0, windowed=None, save=False, fps=60.0,
-                 levels=None, desk=None)
+                 levels=None, desk=None, camera=None)
 
     def draw():
         try:
@@ -328,6 +330,10 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             state["polled"] = now
             live.poll()
             midi.poll()
+            if watched(live.sheet) != bool(state["camera"]):
+                if state["camera"]:  # so that its light goes out
+                    threading.Thread(target=state["camera"].close, daemon=True).start()
+                state["camera"] = None if state["camera"] else Camera(controls, camera)
         controls.begin_frame()
         if engine.program.graph.needs_audio and state["audio"] is None:
             state["audio"] = LiveInput(device, recorder and recorder.sound)
@@ -388,7 +394,8 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
             status = Status(Path(path).name, state["time"], state["fps"], live.error, live.sheet,
                             state["levels"], state["audio"].name if state["audio"] else "",
                             sorted(midi.ports), midi.last, typing,
-                            room and (len(room.friends), room.address))
+                            room and (len(room.friends), room.address),
+                            state["camera"].status if state["camera"] else "")
             try:
                 view.draw(status, target, *desk.get_logical_size(), desk.get_pixel_ratio())
             except Exception as e:  # the show matters more than this window
@@ -462,6 +469,8 @@ def run_live(path, size=(1280, 720), scale=1.0, device=None, fullscreen=False, s
         loop.run()
     finally:
         midi.close()
+        if state["camera"]:
+            state["camera"].close()
         if room:
             room.close()
         live.wait()

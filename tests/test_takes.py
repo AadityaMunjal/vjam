@@ -82,6 +82,7 @@ stage = scenes({"1": gig_shapes.dot, "2": noise(speed=audio.bass) * np.random.ra
 red = key("j").hit() + key("f", player=2).hit()
 show = feedback(stage + color("red") * red, zoom=1.05, hue=0.02)
 show = show.rotate(speed=SPEED).move(mouse.x * 0.2, beat.pulse * 0.2) + waveform()
+show = show.zoom(1 + hand("right").drag() * 0.3 + hands.gap * 0.2).hue(hand().speed + hand().x * 0.1)
 out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
 """ + landing
     gig = Gig(tmp_path, engine, sketch.replace("SPEED", "0.3"), sound=True)
@@ -95,6 +96,10 @@ out(show.vhs(cc(21)).screens(counter("0", start=1)) * random.uniform(0.6, 1))
         gig.mouse = (luck.uniform(-1, 1), 0.0, 0.0)
         if i % 7 == 0:
             gig.controls.knob(1, 21, luck.random())
+        if i % 2 == 0:  # the camera is slower than the screen
+            place = [luck.uniform(-1, 1) for _ in range(4)]
+            gig.controls.queue += [(("hand", "right", *place[:2], 0.5, i / 90, 1.0), 1.0),
+                                   (("hand", "left", *place[2:], 0.5, 0.0, 1.0), 1.0 * (i < 60))]
         if i == 64:
             gig.live.wait()  # so that it surely arrives in time to be compared
         if i == 70:

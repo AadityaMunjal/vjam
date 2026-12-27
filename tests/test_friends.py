@@ -281,6 +281,19 @@ def test_their_controls(show):
     assert [c["what"] for c in third.sheet["cues"]] == ["red flash", "pad", "size", "word"]
 
 
+def test_hands_are_the_hosts(show):
+    """They can see what the hands are doing, but not reach into the picture."""
+    show.save(SKETCH.replace("beat.pulse * 0", 'hand("right").pinch * 0'))
+    friend = show.join()
+    row, = [c for c in friend.sheet["cues"] if c["keys"] == ["right hand"]]
+    assert row["press"] is None
+    friend.send(press=["hand", "right", 0.1, 0.1, 0.5, 1, 1])
+    friend.send(press=["hand", "right"])
+    friend.send(press=["key", "g"])
+    show.until(lambda: show.controls.held)
+    assert not show.controls.in_view and not show.controls.hands
+
+
 def test_they_see_what_is_on(show):
     friend = show.join()
     at = {c["what"]: c["at"] for c in friend.sheet["cues"]}

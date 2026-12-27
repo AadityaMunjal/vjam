@@ -40,6 +40,7 @@ class Status:
     midi_last: tuple | None = None
     typing: bool = True  # whether one of our windows has the keyboard
     friends: tuple | None = None  # (how many are playing, the address to join at)
+    hands: str = ""  # what the camera is up to, if the sketch uses it
 
 
 class Presenter:
@@ -227,7 +228,8 @@ class Presenter:
             kind, channel, name = cue.sources[0]
             source = (kind, name) if kind == "key" and channel in (None, 1) else (
                 kind, channel or 1, name)
-            self.spots.append((x - 6, y - 3, w + 12, step, source, None))
+            if not cue.is_hand:
+                self.spots.append((x - 6, y - 3, w + 12, step, source, None))
         ui.text(names, y + 1, cue.what or "unnamed", 13, TEXT if lit or not cue.is_knob
                 else DIM, width=max(status_at - length - 12 - names, 20))
 
@@ -294,6 +296,8 @@ class Presenter:
         ui.text(x, y + 23, "Keys are live in both windows." if s.typing else
                 "Click either window to play with the keyboard.", 12,
                 DIM if s.typing else ON, width=w)
+        if s.hands:
+            ui.text(x, y + 40, s.hands, 12, DIM if "in view" in s.hands else ON, width=w)
 
     # ---- previews ----
     def _refresh_previews(self):

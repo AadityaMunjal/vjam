@@ -255,8 +255,8 @@ def _describe(number, sheet, scenes, player) -> dict:
 
     cues, shown = [], []
     for i, cue in enumerate(sheet.cues):
-        press, keys = mine(cue.sources, cue.keys)
-        if press:
+        press, keys = (None, cue.keys) if cue.is_hand else mine(cue.sources, cue.keys)
+        if press or cue.is_hand:
             cues.append({"at": i, "press": press, "keys": keys, "what": cue.what or "unnamed",
                          "knob": cue.is_knob})
     for group, s in enumerate(scenes):

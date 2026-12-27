@@ -26,6 +26,10 @@ class Controls:
         # ("key", "q"), or ("key", 2, "q") from player 2, or ("note", channel, 36) -> velocity
         self.held: dict[tuple, float] = {}
         self.cc: dict[tuple, float] = {}  # (channel, number) -> 0..1
+        # side -> (x, y, near, pinch, open), as last seen. See hands.py
+        self.hands: dict[str, tuple] = {}
+        self.in_view: list[str] = []  # sides, longest first
+        self.last_hand = "right"
         self.memory: dict = {}
 
     def press(self, source, velocity=1.0):
@@ -45,11 +49,28 @@ class Controls:
             if source[0] == "cc":
                 self.cc[source[1:]] = self.cc[None, source[2]] = value
                 continue
+            if source[0] == "hand":
+                self._see(source[1], source[2:] if value else None)
+                continue
             if value > 0:
                 self.held[source] = value
                 self.events.append((source, value))
             else:
                 self.held.pop(source, None)
+
+    def _see(self, side, values):
+        if values:
+            self.hands[side] = values
+            if side not in self.in_view:
+                self.in_view.append(side)
+        elif side in self.in_view:
+            self.in_view.remove(side)
+            self.last_hand = side
+
+    def hand(self, which=None) -> tuple:
+        """(what was last seen of a hand or None, whether it's in view). Either, by default."""
+        side = which or (self.in_view[0] if self.in_view else self.last_hand)
+        return self.hands.get(side), side in self.in_view
 
     def remember(self, name, ctx, start, step):
         """State that outlives reloads. Steps once per frame however many signals share it."""

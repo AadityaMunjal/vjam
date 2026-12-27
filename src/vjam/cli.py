@@ -57,6 +57,9 @@ def main(argv=None):
     run.add_argument("--code", metavar="WORD",
                      help="what friends type to join, instead of a random code")
 
+    run.add_argument("--camera", metavar="NAME", default="",
+                     help="which camera watches your hands, such as iPhone (default: the built-in one)")
+
     ren = sub.add_parser("render", help="save a sketch or a take as a video or .png")
     ren.add_argument("sketch", type=Path, help="a sketch, or a .take recorded with `vjam run --take`")
     ren.add_argument("output", type=Path)
@@ -69,6 +72,8 @@ def main(argv=None):
 
     sub.add_parser("devices", help="list audio devices")
     sub.add_parser("midi", help="print MIDI messages, to find note and knob numbers")
+    look = sub.add_parser("hands", help="see how well the camera follows your hands")
+    look.add_argument("--camera", metavar="NAME", default="")
     args = parser.parse_args(argv)
 
     if args.command == "devices":
@@ -77,6 +82,10 @@ def main(argv=None):
         return
     if args.command == "midi":
         _watch_midi()
+        return
+    if args.command == "hands":
+        from .hands import check
+        check(args.camera)
         return
     if not args.sketch.is_file():
         sys.exit(f"vjam: no such sketch: {args.sketch}")
@@ -89,7 +98,8 @@ def main(argv=None):
                 sys.exit("vjam: --code can only have letters, numbers, - and _")
         device = int(args.device) if args.device and args.device.isdigit() else args.device
         runner.run_live(args.sketch, args.size, args.scale, device, args.fullscreen, args.seconds,
-                        args.display, args.presenter, args.take, args.code or args.friends)
+                        args.display, args.presenter, args.take, args.code or args.friends,
+                        args.camera)
         return
     if args.sketch.suffix == ".take":
         from .takes import render_take

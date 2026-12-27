@@ -140,6 +140,42 @@ You are player 1. `key("j", player=1)` and `key("j", player=2)` can do different
 - Anyone with the address can play. It isn't encrypted, so don't pick a password of yours as the code.
 - Takes record what your friends play too.
 
+### Playing with your hands
+
+Hold your hands up to the camera and move them to change the picture. This needs a Mac and a few
+extra packages:
+
+```sh
+pip install 'vjam[hands]'
+vjam hands                      # shows what the camera sees; try this first
+vjam run examples/hands.py      # from a clone of this repo
+```
+
+```python
+h = hand("right")                             # or "left", or hand() for either
+stage = stage.kaleido(h.x.range(2, 12)).zoom(1 + h.pinch * 0.5)
+stage = stage + circle(0.1).move(h.x, h.y)    # drawn where your hand is
+stage = stage.zoom(1 + hands.gap).rotate(hands.tilt)
+size = h.drag("y", start=0.3)                 # only moves while you pinch
+```
+
+| | |
+|---|---|
+| `.x` `.y` | where it is, from -1 to 1; stays there when your hand leaves. `.range(2, 12)` goes from one side of the picture to the other |
+| `.pinch` `.open` | 0 to 1; a fist is pinched and not open |
+| `.near` `.speed` | 0 to 1: close to the camera, waving fast |
+| `.seen` | 1 while it's in view |
+| `.drag("y", start=0.5)` | 0 to 1; pinch to take hold, let go to leave it there. Saving keeps it |
+| `hands.gap` `hands.tilt` | how far apart both hands are, and how far you've turned them |
+
+- The camera only turns on for sketches that use hands. Pictures are never saved or sent anywhere.
+- The first time, macOS asks whether your terminal can use the camera. If you said no, change it in
+  System Settings > Privacy & Security > Camera and restart the terminal.
+- In a dark room, put a small lamp on your hands and check with `vjam hands`. An iPhone may see
+  better than the built-in camera: `--camera iPhone`.
+- The camera is slower than a key, so use hands for sweeps and keys for hits.
+- Takes record the movements as numbers, so a replay needs no camera.
+
 ### Presenter view
 
 Press `cmd+P`, or start with `--presenter`. It opens by itself with `--display 2`, so the show is
@@ -167,6 +203,7 @@ scenes({"1": video("a.mp4").label("star loop")})
 | `.toggle()` | on/off |
 | `.rise(seconds)` | builds up while held |
 | `cc(21, start=0.5)` | knob or fader, 0 to 1 |
+| `hand("right").x`, `hands.gap` | [your hands](#playing-with-your-hands), seen by the camera |
 | `counter("right", "left")` | counts up and down; takes `reset`, `low` and `high` |
 | `radio("a", "s", off=True)` | which was pressed last: 1, 2... or 0 for off |
 | `tempo(120, tap="space")` | `.pulse` `.phase` `.bar` `.beats` `.bpm` |

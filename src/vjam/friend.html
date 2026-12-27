@@ -38,7 +38,7 @@
   #scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px;
             margin-top: 14px; }
   #cues { display: grid; gap: 8px; }
-  button.play, .knob { display: flex; align-items: center; gap: 8px; min-height: 48px; width: 100%;
+  .play, .knob { display: flex; align-items: center; gap: 8px; min-height: 48px; width: 100%;
     padding: 8px 12px; font: inherit; color: inherit; text-align: left; background: var(--panel);
     border: 1px solid transparent; border-radius: 8px; touch-action: none; cursor: pointer; }
   .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -48,7 +48,7 @@
   .live { border-color: var(--live) !important; }
   kbd { font: 600 12px system-ui; min-width: 22px; padding: 2px 6px; text-align: center;
         background: var(--line); border-radius: 4px; }
-  .knob { cursor: default; }
+  .knob, div.play { cursor: default; }
   .knob input { flex: 1; min-width: 90px; margin-left: auto; max-width: 60%; height: 32px;
                 accent-color: var(--on); touch-action: none; }
 
@@ -56,9 +56,9 @@
     main { grid-template: none / minmax(0, 1fr); padding: 10px 26px 26px 12px; gap: 12px; }
     #picture { max-height: 34dvh; }
     #cues { grid-template-columns: 1fr 1fr; }
-    button.play { min-height: 64px; flex-wrap: wrap; }
+    .play { min-height: 64px; flex-wrap: wrap; }
     .knob { grid-column: 1 / -1; }
-    kbd.key { display: none; }
+    button kbd.key { display: none; }
   }
 </style>
 <body data-room="">
@@ -118,9 +118,10 @@ function cap(key) {
   return element("kbd", "key", words);
 }
 function pad(item, source) {
-  const b = element("button", "play");
-  b.tabIndex = -1;
+  const b = element(source ? "button" : "div", "play");
   b.append(...item.keys.map(cap), element("span", "what", item.what));
+  if (!source) return b;  // played with your hands
+  b.tabIndex = -1;
   b.onpointerdown = e => { e.preventDefault(); b.setPointerCapture(e.pointerId); press("p" + e.pointerId, source); };
   b.onpointerup = b.onpointercancel = b.onlostpointercapture = e => release("p" + e.pointerId);
   b.oncontextmenu = e => e.preventDefault();

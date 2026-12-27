@@ -32,6 +32,13 @@ dependencies = [
     "websockets>=16.1.1",
 ]
 
+[project.optional-dependencies]
+hands = [
+    "pyobjc-framework-AVFoundation; sys_platform == 'darwin'",
+    "pyobjc-framework-Vision; sys_platform == 'darwin'",
+    "pyobjc-framework-libdispatch; sys_platform == 'darwin'",
+]
+
 [project.urls]
 Homepage = "https://github.com/AadityaMunjal/vjam"
 Repository = "https://github.com/AadityaMunjal/vjam"
@@ -41,7 +48,7 @@ Issues = "https://github.com/AadityaMunjal/vjam/issues"
 vjam = "vjam.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "vjam[hands]"]
 
 [build-system]
 requires = ["hatchling>=1.27"]  # for the SPDX license field

@@ -9,7 +9,7 @@ from .controls import Origin, channel_of, declared, tempos, used
 
 # Calls that shape a control rather than being the thing it controls.
 _SHAPING = {"key", "note", "cc", "hit", "toggle", "rise", "counter", "radio", "range", "smooth",
-            "clamp", "equals", "integrate", "rand", "sin", "cos", "lfo", "abs", "int", "float",
+            "clamp", "equals", "drag", "integrate", "rand", "sin", "cos", "lfo", "abs", "int", "float",
             "out"}
 
 
@@ -27,7 +27,14 @@ class Cue:
     def is_knob(self):
         return self.sources[0][0] == "cc"
 
+    @property
+    def is_hand(self):
+        return self.sources[0][0] == "hand"
+
     def pressed(self, controls) -> bool:
+        if self.is_hand:
+            which, seen = self.sources[0][1], controls.in_view
+            return len(seen) == 2 if which == "both" else which in seen or not which and bool(seen)
         return any(matches(mine, held) for mine in self.sources for held in controls.held)
 
     def value(self, controls):
@@ -43,6 +50,8 @@ class Cue:
             return bool(value)
         if name[0] == "keep":
             return len(value.layers) if value else 0
+        if name[0] == "drag":
+            return round(value[0], 2) if value else None
         return value == index if name[0] == "radio" else value
 
     def status(self, controls) -> tuple:

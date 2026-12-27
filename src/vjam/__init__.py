@@ -1,5 +1,6 @@
 """Live visuals as Python code."""
 from .controls import cc, counter, key, note, radio, tempo
+from .hands import hand, hands
 from .keep import keep
 from .landing import landing
 from .media import image, pages, text, video
@@ -11,7 +12,8 @@ from .signals import Signal, audio, cos, lfo, mouse, rand, signal, sin, t
 
 __all__ = [
     "audio", "cc", "circle", "color", "color_noise", "cos", "counter", "feedback", "gradient",
-    "image", "keep", "key", "landing", "lfo", "mouse", "Node", "noise", "note", "osc", "out",
-    "pages", "PALETTES", "polygon", "radio", "rand", "rect", "ring", "scenes", "shader", "Signal", "signal", "sin",
-    "solid", "spectrum", "t", "tempo", "text", "video", "voronoi", "waveform",
+    "hand", "hands", "image", "keep", "key", "landing", "lfo", "mouse", "Node", "noise", "note",
+    "osc", "out", "pages", "PALETTES", "polygon", "radio", "rand", "rect", "ring", "scenes",
+    "shader", "Signal", "signal", "sin", "solid", "spectrum", "t", "tempo", "text", "video",
+    "voronoi", "waveform",
 ]
