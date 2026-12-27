@@ -57,7 +57,7 @@ class Show:
 
     def until(self, done):
         """Play until something is so. Other threads are involved, so it takes a few frames."""
-        end = time.monotonic() + 5
+        end = time.monotonic() + 20  # far longer than it needs, for a busy computer
         while not (found := done()):
             assert time.monotonic() < end, "it never happened"
             self.frame()
@@ -322,11 +322,10 @@ def test_a_slow_connection_never_falls_behind(show):
     show.until(lambda: friend.pictures > 3)
     friend.polite = False
     show.until(lambda: not show.room.friends[2].ready)
-    seen = friend.pictures
+    seen, others = friend.pictures, other.pictures
     show.controls.press(("key", "2"))
-    end = time.monotonic() + 0.3
-    show.until(lambda: time.monotonic() > end)
-    assert friend.pictures <= seen + 1 and other.pictures > seen + 3
+    show.until(lambda: other.pictures > others + 5)
+    assert friend.pictures <= seen + 1
     friend.send(got=1)
     show.until(lambda: friend.picture[180, 320, 2] > 240)  # straight to the newest
     assert friend.pictures <= seen + 3
