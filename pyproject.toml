@@ -1,6 +1,6 @@
 [project]
 name = "vjam"
-version = "0.1.0"
+version = "0.2.0"
 description = "Live visuals as Python code: chain nodes, save the file, see it change."
 readme = "README.md"
 license = "MIT"
