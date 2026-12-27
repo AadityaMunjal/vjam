@@ -25,8 +25,8 @@ word = word.shader("return A(p / vec2f(wide, tall));", wide=wide, tall=0.5 / (wi
 word = word.rotate(hands.tilt).move(x, y)
 
 # Each frame stamps the word on top of the last one, enlarged. Black and white take turns.
-stripe = lfo(2.5, shape="square")
-rings = feedback(word, lambda last: last.move(-x, -y).zoom(1.022).move(x, y)
+stripe = lfo(1.6, shape="square")
+rings = feedback(word, lambda last: last.move(-x, -y).zoom(1.018).move(x, y)
                  .threshold(0.5, soft=0.4).mix(solid(stripe), word), blend="none")
 
 out(rings.mix(color("#ff3b1f"), word))
