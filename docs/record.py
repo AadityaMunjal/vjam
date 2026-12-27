@@ -47,9 +47,10 @@ class Demo:
     hands: dict = field(default_factory=dict)  # side -> [(time, x, y, pinch)]
     edits: list = field(default_factory=list)  # (time, old line, new line)
     start: float = 0  # skip this much
-    width: int = 640
-    every: int = 3  # keep every 3rd frame: 20 a second
-    quality: int = 70
+    width: int = 512  # these go side by side
+    every: int = 4  # keep every 4th frame: 15 a second
+    colours: int = 0  # for flat pictures: keep this many, exactly, which is sharper and smaller
+    quality: int = 60  # for the rest
 
 
 @dataclass
@@ -96,7 +97,10 @@ def keycap(draw, x, y, label, fill=PAPER, ink=INK, outline=None, alpha=1.0, h=34
     return w
 
 
-def below(image, height=60):
+STRIP = 56
+
+
+def below(image, height=STRIP):
     """Make room for a strip under the picture."""
     taller = Image.new("RGB", (image.width, image.height + height), BACK)
     taller.paste(image)
@@ -153,37 +157,38 @@ def hand_markers(image, stage):
 def stretched(image, stage):
     """Both hands, and what the sketch makes of them."""
     picture = hand_markers(image, stage)
-    draw, onto = painter(image.width, 60)
+    draw, onto = painter(image.width, STRIP)
     (left, _), (right, _) = stage.controls.hand("left"), stage.controls.hand("right")
     dx, dy = right[0] - left[0], right[1] - left[1]
     gap, tilt = min(math.hypot(dx, dy) / 2, 1), math.atan2(dy, dx)
-    write(draw, 16, 30, "hands.gap", 17, DIM, face="Menlo")
-    draw.rounded_rectangle(big(122, 23, 302, 37), radius=7 * FINE, fill=(52, 52, 62))
-    draw.rounded_rectangle(big(122, 23, 122 + max(180 * gap, 14), 37), radius=7 * FINE, fill=(255, 84, 58))
-    write(draw, 314, 30, f"{gap:.2f}", 17, face="Menlo")
-    write(draw, 400, 30, "hands.tilt", 17, DIM, face="Menlo")
-    cx, cy, r = 536, 30, 17
-    draw.ellipse(big(cx - r, cy - r, cx + r, cy + r), fill=(52, 52, 62))
+    dark, bright, y = (52, 52, 62), (255, 84, 58), STRIP / 2
+    write(draw, 14, y, "hands.gap", 16, DIM, face="Menlo")
+    for right, colour in ((214, dark), (114 + max(100 * gap, 14), bright)):
+        draw.rounded_rectangle(big(114, y - 7, right, y + 7), radius=7 * FINE, fill=colour)
+    write(draw, 224, y, f"{gap:.2f}", 16, face="Menlo")
+    write(draw, 290, y, "hands.tilt", 16, DIM, face="Menlo")
+    cx, r = 414, 16
+    draw.ellipse(big(cx - r, y - r, cx + r, y + r), fill=dark)
     ex, ey = r * math.cos(tilt), -r * math.sin(tilt)
-    draw.line(big(cx - ex, cy - ey, cx + ex, cy + ey), fill=(255, 84, 58), width=5 * FINE)
-    write(draw, 566, 30, f"{tilt / math.tau:+.2f}", 17, face="Menlo")
+    draw.line(big(cx - ex, y - ey, cx + ex, y + ey), fill=bright, width=5 * FINE)
+    write(draw, 440, y, f"{round(tilt / math.tau, 2) + 0.0:+.2f}", 16, face="Menlo")
     return onto(below(picture), image.height)
 
 
 def two_players(image, stage):
     """Whose key is whose: yours on the left, your friend's on the right."""
-    draw, onto = painter(image.width, 60)
+    draw, onto = painter(image.width, STRIP)
 
     def side(player, colour, x):
         for name in "jkl":
             k = name if player == 1 else (2, name)
             lit = stage.now - stage.pressed.get(k, -9) < 0.25
             fill = colour if lit else tuple(c // 5 + 16 for c in colour)
-            x += keycap(draw, x, 13, name.upper(), fill, INK if lit else colour, colour) + 7
-    write(draw, 16, 30, "you", fill=RED)
-    side(1, RED, 58)
-    write(draw, 624, 30, "your friend", fill=BLUE, anchor="rm")
-    side(2, BLUE, 397)
+            x += keycap(draw, x, 10, name.upper(), fill, INK if lit else colour, colour, h=36) + 6
+    write(draw, 14, STRIP / 2, "you", 18, RED)
+    side(1, RED, 56)
+    write(draw, 498, STRIP / 2, "your friend", 18, BLUE, "rm")
+    side(2, BLUE, 262)
     return onto(below(image), image.height)
 
 
@@ -192,29 +197,30 @@ THREADS = {"a": (255, 138, 31), "s": (255, 225, 201), "d": (226, 88, 160), "f": 
 
 def looped(image, stage):
     """The four beats of the loop: outlines are hits you play, and solid ones repeat."""
-    draw, onto = painter(image.width, 60)
+    draw, onto = painter(image.width, STRIP)
     pedal = stage.controls.memory["keep", "key:l"][0]
     beats = pedal.at
     repeated = {source[-1] for source, _ in pedal.fired}
     for name in repeated:
         stage.pressed["loop", name] = stage.now
-    x = 14
+    x = 12
     for name in (*THREADS, "l"):
         lit = stage.now - stage.pressed.get(name, -9) < 0.15
         again = stage.now - stage.pressed.get(("loop", name), -9) < 0.15
         colour = THREADS.get(name, PAPER)
         fill = PAPER if lit else colour if again else (46, 46, 55)
-        x += keycap(draw, x, 13, "L keep" if name == "l" else name.upper(), fill,
-                    INK if lit or again else colour, h=34) + (14 if name == "f" else 6)
-    left, wide = 284, 208
-    draw.rounded_rectangle(big(left, 8, left + wide, 52), radius=5 * FINE, fill=(40, 40, 48))
+        x += keycap(draw, x, 11, "L keep" if name == "l" else name.upper(), fill,
+                    INK if lit or again else colour) + (10 if name == "f" else 5)
+    left, wide, top = 264, 140, 8
+    draw.rounded_rectangle(big(left, top, left + wide, top + 40), radius=5 * FINE, fill=(40, 40, 48))
     for i in range(1, 4):
-        draw.line(big(left + wide * i / 4, 8, left + wide * i / 4, 52), fill=(66, 66, 78), width=FINE)
+        bar = left + wide * i / 4
+        draw.line(big(bar, top, bar, top + 40), fill=(66, 66, 78), width=FINE)
 
     def block(note, solid):
         row, colour = list(THREADS).index(note.source[-1]), THREADS[note.source[-1]]
-        bx, by = left + note.start / 4 % 1 * wide, 11 + row * 10
-        draw.rounded_rectangle(big(bx, by, bx + 15, by + 8), radius=2 * FINE, outline=colour,
+        bx, by = left + note.start / 4 % 1 * wide, top + 3 + row * 9
+        draw.rounded_rectangle(big(bx, by, bx + 13, by + 7), radius=2 * FINE, outline=colour,
                                width=2 * FINE, fill=colour if solid else None)
     for note in pedal.notes:
         if note.source[-1] in THREADS and not note.kept and beats - note.start < 4:
@@ -223,11 +229,11 @@ def looped(image, stage):
         for note in layer:
             block(note, True)
     at = left + beats / 4 % 1 * wide
-    draw.line(big(at, 6, at, 54), fill=PAPER, width=2 * FINE)
-    for y, text, fill in ((20, "you play", None), (41, "repeating", PAPER)):
-        draw.rounded_rectangle(big(506, y - 4, 521, y + 4), radius=2 * FINE, outline=PAPER,
+    draw.line(big(at, top - 3, at, top + 43), fill=PAPER, width=2 * FINE)
+    for y, text, fill in ((18, "you play", None), (38, "repeating", PAPER)):
+        draw.rounded_rectangle(big(414, y - 4, 427, y + 4), radius=2 * FINE, outline=PAPER,
                                width=2 * FINE, fill=fill)
-        write(draw, 530, y, text, 15)
+        write(draw, 433, y, text, 14)
     return onto(below(image), image.height)
 
 
@@ -236,7 +242,7 @@ TYPING = 1.0  # seconds it takes to change a line before saving it
 
 def edited(image, stage):
     """The line of code being changed, and the beats until the picture gets there."""
-    draw, onto = painter(image.width, 60)
+    draw, onto = painter(image.width, STRIP)
     line, typing, landing = stage.demo.edits[0][1], False, stage.engine.program.glide
     for when, old, new in stage.demo.edits:
         done = (stage.now - when) / TYPING + 1
@@ -248,29 +254,29 @@ def edited(image, stage):
         step = int(min(done / 0.75, 1) * (rub + add))
         line, typing = old[:len(old) - step] if step < rub else new[:same + step - rub], done < 1
     name, rest = line.split(" = ")
-    x = 18
+    x, y = 14, STRIP / 2
     for text, colour in ((name, (130, 200, 255)), (" = ", DIM), (rest, (255, 200, 110))):
-        x += write(draw, x, 30, text, 26, colour, face="Menlo")
+        x += write(draw, x, y, text, 25, colour, face="Menlo")
     if typing or stage.now % 1 < 0.5:
-        draw.rectangle(big(x + 2, 15, x + 4, 45), fill=PAPER)
+        draw.rectangle(big(x + 2, y - 15, x + 4, y + 15), fill=PAPER)
     since = min((stage.now - s for s in stage.saved if stage.now >= s), default=9)
     if since < 0.7:
-        keycap(draw, 236, 13, "⌘ S")
+        keycap(draw, 200, 12, "cmd S", h=32)
     if landing and landing[1].span:
         start, end = landing[1].span
         beats = stage.controls.memory["tempo", "key:space", 0][0][0]
-        write(draw, 372, 30, "landing", 17, DIM, "rm")
+        write(draw, 350, y, "landing", 16, DIM, "rm")
         first = math.ceil(start)
         for i in range(first, round(end) + 1):  # one for each beat, and a ring on the bar line
-            cx, r = 392 + (i - first) * 24, 9 if i == round(end) else 6
-            draw.ellipse(big(cx - r, 30 - r, cx + r, 30 + r), width=2 * FINE, outline=(255, 200, 110),
+            cx, r = 364 + (i - first) * 16, 8 if i == round(end) else 5
+            draw.ellipse(big(cx - r, y - r, cx + r, y + r), width=2 * FINE, outline=(255, 200, 110),
                          fill=(255, 200, 110) if beats >= i - 0.05 else None)
     return onto(below(image), image.height)
 
 
 # ---- what gets played ----
 DEMOS = {
-    "hands": Demo("examples/hands.py", 12, hand_markers, hands={
+    "hands": Demo("examples/hands.py", 11, hand_markers, width=640, colours=18, hands={
         "right": [(0.5, 0.75, -1.4, 0), (1.1, 0.5, -0.35, 0), (1.9, -0.15, 0.4, 0), (2.8, -0.5, -0.1, 0),
                   (3.6, 0.05, -0.55, 0), (4.4, 0.5, 0.05, 0), (4.7, 0.52, 0.1, 1), (6.2, 0.52, 0.1, 1),
                   (6.5, 0.5, 0.12, 0), (7.4, 0.1, 0.55, 0), (8.4, 0.7, 0.5, 0), (9.2, 0.35, -0.3, 0),
@@ -278,29 +284,28 @@ DEMOS = {
         "left": [(3.0, -0.8, -1.4, 0), (3.8, -0.6, -0.2, 0), (4.6, -0.62, 0.45, 0), (5.4, -0.2, 0.2, 0),
                  (6.2, -0.55, -0.35, 0), (6.6, -0.55, -0.4, 1), (7.8, -0.55, -0.4, 1), (8.1, -0.5, -0.35, 0),
                  (9.0, -0.1, 0.15, 0), (9.8, -0.65, 0.35, 0), (10.6, -0.8, -1.4, 0)]}),
-    "duet": Demo("examples/duet.py", 11, two_players, [
-        (0.6, "j", 0.1), (1.15, "j", 0.1), (1.7, (2, "j"), 0.1), (2.25, (2, "j"), 0.1),
-        (2.8, "k", 0.1), (3.9, (2, "k"), 0.1), (5.0, "l", 0.1), (6.1, (2, "l"), 0.1),
-        (7.2, "k", 0.1), (7.2, (2, "l"), 0.1), (8.3, "l", 0.1), (8.3, (2, "k"), 0.1),
-        (9.4, "j", 0.1), (9.4, (2, "j"), 0.1)]),
-    "loom": Demo("examples/loom.py", 15, looped, [
+    "duet": Demo("examples/duet.py", 8.8, two_players, [
+        (0.55, "j", 0.1), (1.1, (2, "j"), 0.1), (1.65, "k", 0.1), (2.75, (2, "k"), 0.1),
+        (3.85, "l", 0.1), (4.95, (2, "l"), 0.1), (6.05, "k", 0.1), (6.05, (2, "l"), 0.1),
+        (7.15, "l", 0.1), (7.15, (2, "k"), 0.1)], every=5, colours=12),
+    "loom": Demo("examples/loom.py", 14, looped, every=5, colours=40, keys=[
         (1.0, "a", 0.08), (1.5, "a", 0.08), (1.75, "s", 0.08), (2.0, "s", 0.08), (2.5, "a", 0.08),
         (3.05, "l", 0.1),
         (5.0, "f", 0.08), (5.25, "d", 0.08), (5.75, "f", 0.08), (6.0, "d", 0.08), (6.5, "f", 0.08),
         (7.05, "l", 0.1)]),
-    "hours": Demo("examples/hours.py", 13.6, edited, edits=[
+    "hours": Demo("examples/hours.py", 13.6, edited, quality=85, edits=[
         (1.8, "hour = 6.5", "hour = 17.5"), (7.8, "hour = 17.5", "hour = 24")]),
-    "rubber": Demo("examples/rubber.py", 10, stretched, start=0.6, hands={
+    "rubber": Demo("examples/rubber.py", 10, stretched, start=0.6, colours=20, hands={
         "left": [(0, -0.3, 0, 0), (1.2, -0.25, 0.05, 0), (2.2, -0.8, 0, 0), (3.2, -0.75, -0.45, 0),
                  (4.4, -0.7, 0.45, 0), (5.2, -0.22, 0.1, 0), (6.0, -0.75, 0.1, 0), (7.2, -0.8, -0.35, 0),
                  (8.4, -0.35, 0.5, 0), (9.6, -0.4, 0.05, 0), (10.6, -0.3, 0, 0)],
         "right": [(0, 0.3, 0, 0), (1.2, 0.25, 0.05, 0), (2.2, 0.8, 0, 0), (3.2, 0.75, 0.45, 0),
                   (4.4, 0.72, -0.4, 0), (5.2, 0.28, 0, 0), (6.0, 0.8, 0, 0), (7.2, 0.45, 0.5, 0),
                   (8.4, 0.75, -0.3, 0), (9.6, 0.35, 0, 0), (10.6, 0.3, 0, 0)]}),
-    "words": Demo("examples/words.py", 6.6, keycaps, [
+    "words": Demo("examples/words.py", 6.6, keycaps, keys=[
         (0.8, "a", 0), (2.0, "right", 0), (3.0, "s", 0), (4.2, "right", 0), (5.4, "s", 0)]),
     # Not dots: their grain changes every frame, which no format compresses.
-    "looks": Demo("examples/words.py", 5.8, keycaps, [
+    "looks": Demo("examples/words.py", 5.8, keycaps, keys=[
         (0.8, "9", 0), (2.0, "9", 0), (2.6, "0", 0), (3.6, "0", 0), (4.8, "shift+0", 0)]),
 }
 
@@ -369,14 +374,30 @@ def play(demo):
     engine.close()
 
 
+def limited(images, count):
+    """The same pictures in only a few colours, without dithering."""
+    some = images[::max(len(images) // 8, 1)]
+    w, h = images[0].size
+    together = Image.new("RGB", (w, h * len(some)))
+    for i, image in enumerate(some):
+        together.paste(image, (0, i * h))
+    palette = together.quantize(count - 1, kmeans=2)
+    palette.putpalette([*palette.getpalette()[:(count - 1) * 3], *PAPER])  # for the markers
+    return [x.quantize(palette=palette, dither=Image.Dither.NONE).convert("RGB") for x in images]
+
+
 def record(name):
     demo, output = DEMOS[name], ROOT / "docs" / f"{name}.webp"
     images = list(play(demo))
     fade = round(BLEND * RATE / demo.every)
     for i in range(1, fade):
         images[i - fade] = Image.blend(images[i - fade], images[0], i / fade)
+    if demo.colours:
+        images = limited(images, demo.colours)
+    # Saving only what changed since the last frame leaves blocky marks in smooth pictures.
+    how = {"lossless": True} if demo.colours else {"quality": demo.quality, "kmax": 1}
     images[0].save(output, save_all=True, append_images=images[1:], loop=0, method=4,
-                   duration=1000 * demo.every // RATE, quality=demo.quality)
+                   duration=round(1000 * demo.every / RATE), **how)
     print(f"{output.relative_to(ROOT)}: {output.stat().st_size / 1e6:.1f} MB")
 
 

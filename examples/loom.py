@@ -10,8 +10,8 @@ from vjam import *
 beat = tempo(120, tap="space")
 keep(beat, "l", beats=4)
 
-SHOWN = 10  # beats of cloth on screen
-head = beat.beats * 2 / SHOWN  # the row being woven. The cloth goes round like a belt
+rows = beat.beats * 6  # six threads to a beat, and 72 fill the screen
+head = (rows - rows % 1) * 2 / 72  # where it's being woven. The cloth goes round like a belt
 
 
 def strip(k, x, ground, mark):

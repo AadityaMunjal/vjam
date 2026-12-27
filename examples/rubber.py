@@ -18,7 +18,7 @@ HANDS
 beat = tempo(110, tap="space")
 left, right = hand("left"), hand("right")
 x, y = (left.x + right.x) / 2 * 1.78, (left.y + right.y) / 2  # halfway between them
-wide = (hands.gap * 1.15 + 0.15).smooth(0.05)
+wide = (hands.gap * 1.15 + 0.15).clamp(0.4, 1.3)
 
 word = text(pages(WORDS), index=beat.beats / 4, size=2)  # as large as fits
 word = word.shader("return A(p / vec2f(wide, tall));", wide=wide, tall=0.5 / (wide + 0.2) + 0.4)

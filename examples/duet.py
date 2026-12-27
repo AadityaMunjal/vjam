@@ -25,9 +25,9 @@ def ink(colour, side, keys):
     shapes = sun.lighten(waves).move(x, y).lighten(lines)
     # A halftone screen: more ink makes bigger dots. Each ink has its own angle.
     dots = shapes.shader("""
-        let q = rot(p, tilt) * 22.0; let cell = floor(q) + 0.5;
-        let level = sqrt(luma(A(rot(cell / 22.0, -tilt))));
-        return vec4f(vec3f(smoothstep(-0.08, 0.08, level * 0.8 - length(q - cell))), 1.0);
+        let q = rot(p, tilt) * 12.0; let cell = floor(q) + 0.5;
+        let level = sqrt(luma(A(rot(cell / 12.0, -tilt))));
+        return vec4f(vec3f(smoothstep(-0.06, 0.06, level * 0.8 - length(q - cell))), 1.0);
         """, tilt=side * 0.26)
     return color("white").mix(color(colour), dots)
 

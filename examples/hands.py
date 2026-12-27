@@ -19,7 +19,8 @@ def drag(paint, hand):
         let d = p - vec2f(x, y);
         let near = seen * exp(-dot(d, d) * grip);
         let source = p - near * (vec2f(dx, dy) + d * drip * 0.04);
-        return A(source) + vec4f(source - p, near * near * drip * 0.03, 0.0);""",
+        let inside = clamp(source, vec2f(-1.77, -0.99), vec2f(1.77, 0.99));
+        return A(inside) + vec4f(source - p, near * near * drip * 0.03, 0.0);""",
         x=x, y=y, dx=x - x.smooth(0.024), dy=y - y.smooth(0.024),
         grip=hand.near.range(40, 10), drip=hand.pinch, seen=hand.seen)
 
