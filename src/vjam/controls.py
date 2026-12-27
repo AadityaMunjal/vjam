@@ -91,6 +91,7 @@ class Origin:
         self.title = title  # what it does, in the user's words
         self.start = start  # knobs only
         self.uses: set[str] = set()
+        self.joined = (self,)  # with the others in key("q") | note(38)
         frame = sys._getframe(1)
         while frame.f_back and frame.f_globals.get("__name__", "").startswith("vjam."):
             frame = frame.f_back
@@ -199,9 +200,12 @@ class Trigger(Signal):
     def __or__(self, other):
         """Either one: key("j") | note(36)"""
         other = to_trigger(other)
-        return Trigger(f"{self.name}|{other.name}",
-                       lambda s: self.matches(s) or other.matches(s),
-                       self.origins + other.origins)
+        either = Trigger(f"{self.name}|{other.name}",
+                         lambda s: self.matches(s) or other.matches(s),
+                         self.origins + other.origins)
+        for o in either.origins:
+            o.joined = either.origins
+        return either
 
     def hit(self, decay=0.3):
         """Jump to 1 (or the velocity) when pressed, then fade out over `decay` seconds."""

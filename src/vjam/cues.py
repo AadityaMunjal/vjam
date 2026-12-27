@@ -82,14 +82,17 @@ def build_sheet() -> Sheet:
     reader = _Reader()
     rows = [(u.origins, u.action, u.state) for u in used if u.action]
     busy = {id(o) for u in used for o in u.origins}
-    rows += [([o], "knob" if o.source[0] == "cc" else "hold", None)
+    # key("q") | note(38) is one control with two ways to press it.
+    rows += [([x for x in o.joined if id(x) not in busy],
+              "knob" if o.source[0] == "cc" else "hold", None)
              for o in declared if id(o) not in busy]
     rows.sort(key=lambda row: declared.index(row[0][0]))
     cues: dict = {}
     for origins, action, state in rows:
         what = origins[0].title or reader.describe(origins[0])
-        # key("q") | note(38) is one control with two ways to press it.
-        group = (what, action, state, origins[0].path, origins[0].line)
+        # Each key is a button to press, but both hands doing the same thing can share a row.
+        sources = tuple(o.source for o in origins if o.source[0] != "hand")
+        group = (what, action, state, origins[0].path, origins[0].line, sources)
         if action == "knob":
             group = id(origins[0])
         cue = cues.setdefault(group, Cue([], [], what, action, state))

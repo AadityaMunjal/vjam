@@ -38,6 +38,21 @@ out(show.dots(glitch_amount))
     assert len(s.tempos) == 1
 
 
+def test_keys_made_on_one_line_are_separate(sheet):
+    _, s = sheet('''
+flashes = [key(k, player=2).hit() for k in "jk"]
+r, g = (key(k) for k in "rg")
+held = key("a") | note(36) | "b"
+out(solid(flashes[0], flashes[1], r * g * held))''')
+    assert [(c.keys, c.action) for c in s.cues] == [
+        (["p2 j"], "hit"), (["p2 k"], "hit"), (["r"], "hold"), (["g"], "hold"),
+        (["a", "note 36", "b"], "hold")]
+    _, s = sheet('''
+left, right = (hand(side).pinch for side in ("left", "right"))
+out(noise().rotate(left).zoom(1 + right))''')
+    assert [c.keys for c in s.cues] == [["left hand", "right hand"]]
+
+
 def test_live_state(sheet):
     from vjam.engine import Engine, Frame
     node, s = sheet('''
