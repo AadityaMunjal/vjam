@@ -43,6 +43,12 @@ fn rot(p: vec2f, a: f32) -> vec2f {{
     let c = cos(a); let s = sin(a); return vec2f(p.x * c - p.y * s, p.x * s + p.y * c);
 }}
 fn luma(c: vec4f) -> f32 {{ return dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)); }}
+fn layer(a: vec4f, b: vec4f) -> vec4f {{ // a on top of b
+    // Soft edges are already faded: rgb is up to alpha. Recoloured ones may be brighter.
+    let k = clamp(a.a, 0.0, 1.0);
+    let top = clamp(a.rgb, min(a.rgb, vec3f(0.0)) * k, max(a.rgb, vec3f(1.0)) * k);
+    return vec4f(top + b.rgb * (1.0 - k), k + b.a * (1.0 - k));
+}}
 fn hue_rotate(c: vec3f, turns: f32) -> vec3f {{
     let k = vec3f(0.57735); let a = turns * TAU;
     return c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));

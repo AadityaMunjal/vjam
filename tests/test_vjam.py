@@ -59,6 +59,34 @@ def test_every_node_draws(engine, name):
     assert show(engine, NODES[name], count=2, audio=levels)[..., :3].max() > 0
 
 
+def test_layers_have_clean_edges(engine):
+    white, shape = vj.solid(1), vj.circle(0.5, soft=0.3)
+    grey = vj.solid(0.5)
+    assert show(engine, shape.over(white))[..., :3].min() == 255
+    assert show(engine, white.mask(shape).over(white))[..., :3].min() == 255
+    # Stacking order doesn't matter to the edges either.
+    a, b = shape * 0.8, shape.move(0.4) * 0.3
+    one, other = (show(engine, x) for x in (a.over(b).over(grey), a.over(b.over(grey))))
+    assert abs(one - other).max() <= 1
+    # Outside a shape nothing shows, whatever its colour was turned into there.
+    for look in (shape.invert(), shape.palette("rainbow"), shape.contrast(3), shape - 0.5):
+        assert at(show(engine, look.over(grey)), 0.95, 0.95) == at(show(engine, grey), 0, 0)
+
+
+@pytest.mark.parametrize("fade", [0, 1])
+def test_overlay_has_clean_edges(engine, fade):
+    from vjam.controls import Controls
+    node, controls = vj.solid(1).overlay(vj.circle(0.5, soft=0.3), over="a", fade=fade), Controls()
+    engine.program = None
+    engine.resize(64, 64)
+    engine.load(node)
+    controls.press(("key", "a"))
+    for i in range(10):
+        controls.begin_frame()
+        image = engine.read(Frame(i / 60, 1 / 60, i, controls=controls))
+        assert image[..., :3].min() >= 254
+
+
 def lv_levels():
     sound = np.sin(np.arange(WINDOW) / 44100 * math.tau * 100).astype(np.float32)
     return Analyzer(44100).process(sound, 1 / 60)

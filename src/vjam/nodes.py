@@ -199,9 +199,7 @@ class Node:
 
     def over(self, below):
         """Layer on top of another node. Shapes are see-through outside their edges."""
-        return self._op("""
-            let a = A(p); let b = B(p); let k = clamp(a.a, 0.0, 1.0);
-            return vec4f(mix(b.rgb, a.rgb, k), max(k, b.a));""", below)
+        return self._op("return layer(A(p), B(p));", below)
 
     def overlay(self, top, over=None, inside=None, fade=0.1):
         """Switch another node on and off on top of this one, usually text.
@@ -226,10 +224,10 @@ class Node:
             return last[0]  # kept while fading out
         shown = Signal(lambda c: min(chosen.eval(c), 1), (chosen,)).smooth(fade / 3)
         return self._op("""
-            let a = A(p); let b = B(p); let k = clamp(b.a, 0.0, 1.0);
+            let a = A(p); let b = B(p); let on = layer(b, a);
             let through = a.rgb * clamp(luma(b), 0.0, 1.0);
-            let both = select(mix(a.rgb, b.rgb, k), through, within > 0.5);
-            return vec4f(mix(a.rgb, both, shown), max(a.a, k * shown));""",
+            let both = select(on.rgb, through, within > 0.5);
+            return vec4f(mix(a.rgb, both, shown), mix(a.a, on.a, shown));""",
             top, within=Signal(look), shown=shown)
 
     # ---- effects that need a finished image ----
