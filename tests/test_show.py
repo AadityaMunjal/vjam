@@ -69,8 +69,9 @@ def test_crossfade():
 def test_only_visible_scenes_are_drawn():
     show = Show(vj.scenes({str(i): vj.noise().blur() for i in range(9)}))
     show.frame()
-    assert len(show.engine.program.visible()) == 4  # noise, two blur passes, scenes
-    assert len(show.engine.program.steps) == 28
+    assert len(show.engine.program.visible()) == 6
+    # Each scene is noise, shrink, two blur passes and enlarge. Then one for scenes().
+    assert len(show.engine.program.steps) == 9 * 5 + 1
 
 
 def test_scene_survives_reload():

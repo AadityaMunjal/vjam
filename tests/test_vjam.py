@@ -205,3 +205,30 @@ def test_examples_load(engine):
     from pathlib import Path
     for path in (Path(__file__).parent.parent / "examples").glob("*.py"):
         assert show(engine, load_sketch(path), count=3)[..., :3].max() > 0, path
+
+
+def test_wide_blurs_are_drawn_small():
+    def blur_heights(radius):
+        return [p.height for p in compile_graph(vj.circle().blur(radius)).passes
+                if "i <= 12" in p.source]
+    assert blur_heights(0.12) == [256, 256]
+    assert blur_heights(0.03) == [512, 512]
+    assert blur_heights(0.12) == blur_heights(0.13)  # small edits don't recompile
+    # Full resolution when there's detail to lose, or the radius isn't known ahead.
+    assert blur_heights(0.005) == blur_heights(0.0) == blur_heights(vj.t) == [None, None]
+
+
+@pytest.mark.parametrize("radius", [0.03, 0.12, 0.4])
+def test_wide_blur_matches_an_exact_one(engine, radius):
+    def exact(src, d):
+        return src.buffer().shader(f"""
+            var sum = vec4f(0.0); var total = 0.0;
+            for (var i = -200; i <= 200; i++) {{
+                let x = f32(i) / 200.0; let w = exp(-4.0 * x * x);
+                sum += A(p + {d} * x * radius) * w; total += w;
+            }}
+            return sum / total;""", radius=radius)
+    src = vj.circle(0.02).tile(5).buffer()  # small enough to be missed by sparse samples
+    size = (1280, 720)
+    want = show(engine, exact(exact(src, "vec2f(1.0, 0.0)"), "vec2f(0.0, 1.0)"), size=size)
+    assert abs(show(engine, src.blur(radius), size=size) - want).max() <= 3

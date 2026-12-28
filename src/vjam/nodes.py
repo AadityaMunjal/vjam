@@ -240,15 +240,32 @@ class Node:
         return Buffer(self, height, sharp)
 
     def blur(self, radius=0.03):
+        """Wide blurs are drawn small, which looks the same and is many times faster.
+
+        A radius that is a signal or node can reach 0, so it's drawn at full resolution.
+        """
+        height = _blur_height(radius)
+
         def one(src, d):
-            return src.buffer()._op(f"""
+            return src._op(f"""
                 var sum = vec4f(0.0); var total = 0.0;
                 for (var i = -12; i <= 12; i++) {{
                     let x = f32(i) / 12.0; let w = exp(-4.0 * x * x);
                     sum += A(p + {d} * x * radius) * w; total += w;
                 }}
-                return sum / total;""", radius=radius)
-        return one(one(self, "vec2f(1.0, 0.0)"), "vec2f(0.0, 1.0)").buffer()
+                return sum / total;""", radius=radius).buffer(height)
+        src = self.buffer()
+        if height:
+            # Average every pixel on the way down, or small bright ones would flicker.
+            src = src._op(f"""
+                let n = i32(clamp(ceil(T.y / {height}.0 * 0.5), 1.0, 16.0));
+                var sum = vec4f(0.0);
+                for (var y = 0; y < n; y++) {{ for (var x = 0; x < n; x++) {{
+                    let at = (vec2f(f32(x), f32(y)) + 0.5) / f32(n) - 0.5;
+                    sum += A(p + at * 2.0 / {height}.0);
+                }} }}
+                return sum / f32(n * n);""").buffer(height)
+        return one(one(src, "vec2f(1.0, 0.0)"), "vec2f(0.0, 1.0)")
 
     def bloom(self, amount=0.8, radius=0.12, level=0.5):
         """Make bright areas glow."""
@@ -350,6 +367,16 @@ def feedback(src, fn=None, *, zoom=1.0, rotate=0.0, x=0.0, y=0.0, hue=0.0, fade=
             return src + old
         return getattr(src, blend)(old)
     return Feedback(build)
+
+
+def _blur_height(radius):
+    """A resolution just fine enough for a blur this wide, or None for full resolution.
+
+    Powers of two, so that nudging the radius rarely needs new shaders.
+    """
+    if not isinstance(radius, (int, float)) or radius < 0.025:
+        return None
+    return min(max(2 ** math.ceil(math.log2(17 / radius)), 16), 512)
 
 
 # ---- sources ----
