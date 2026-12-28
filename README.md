@@ -9,7 +9,8 @@ without restarting.
 
 *[`examples/hands.py`](https://github.com/AadityaMunjal/vjam/blob/master/examples/hands.py):
 paint that you push around with your hands in front of the camera. The hands drawn here are
-simulated movements, not filmed.*
+simulated movements, not filmed, and [playing with your hands](#playing-with-your-hands) is still
+experimental.*
 
 ```python
 from vjam import *
@@ -173,7 +174,10 @@ You are player 1. `key("j", player=1)` and `key("j", player=2)` can do different
 ### Playing with your hands
 
 Hold your hands up to the camera and move them to change the picture. This needs a Mac and a few
-extra packages:
+extra packages.
+
+**This is experimental:** it's been tested on photos and drawn hands, but not yet in a live show.
+Try it in the room you'll play in, and keep a key ready for anything that matters.
 
 ```sh
 pip install 'vjam[hands]'
